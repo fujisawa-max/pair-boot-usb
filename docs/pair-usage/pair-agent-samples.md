@@ -2,6 +2,15 @@
 
 クイックスタートに掲載した設定を、コピーして使えるファイルとして用意しています。[VS Codeの手順](vscode-pair-parallel-quick-start.md)／[OpenCodeの手順](opencode-pair-parallel-quick-start.md)でモデル接続を設定した後、必要な定義を**開発対象のプロジェクト**へコピーしてください。
 
+## ZIPでまとめてダウンロード
+
+| エディター | ダウンロード | 開発対象プロジェクト内の展開先 | 展開後のフォルダ |
+| --- | --- | --- | --- |
+| VS Code | [vscode-agents.zip](examples/pair-agents/vscode-agents.zip) | `.github/` | `.github/agents/` |
+| OpenCode v2 | [opencode-agents.zip](examples/pair-agents/opencode-agents.zip) | `.opencode/` | `.opencode/agents/` |
+
+どちらのZIPも直下に `agents/` フォルダを含みます。展開先には上の表にある親フォルダを指定してください。展開ツールがZIP名から `vscode-agents/` や `opencode-agents/` を作る場合は、そのフォルダ名を展開先から外してください。すでに同名の定義がある場合は、別の場所に展開して内容を比較し、必要な変更を統合してください。
+
 ## サンプルの場所とコピー先
 
 | エディター | このリポジトリのサンプルフォルダ | 開発対象プロジェクト内のコピー先 |
