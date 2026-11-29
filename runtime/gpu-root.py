@@ -581,6 +581,7 @@ def boot(config):
     verity_open = False
     verity_copy = state / 'root.verity'
     verity_result = []
+    profile_result = []
     root_mounted = False
     models_mounted = False
     persistent_mounts = []
@@ -594,13 +595,29 @@ def boot(config):
         integrity = runpy.run_path('/usr/lib/boot-integrity.py')
         try:
             authorized = integrity['verify_master'](usb_mount, verity_copy=verity_copy,
-                                                    verity_result=verity_result)
+                                                    verity_result=verity_result, profile_result=profile_result)
+            if authorized is not None and not verity_result:
+                raise SafetyError('Signed MASTER lacks dm-verity data; use a corrected boot USB')
             if verity_result:
                 run('modprobe', 'dm-verity')
                 run('dmsetup', 'version')
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise SafetyError('MASTER boot authorization rejected; stopping before NTFS access') from error
         manifest = manifest_at(usb_mount / "gpu-linux/master.json", authorized)
+        uki_root = config.get('gpu_root.uki_root_sha256')
+        if uki_root is not None and (authorized is None or not verity_result
+                                     or uki_root != manifest['sha256']):
+            raise SafetyError('MASTER root differs from the root authorized by the UKI')
+        stub_signature = Path('/.extra/tpm2-pcr-signature.json')
+        runtime_signature = Path('/run/systemd/tpm2-pcr-signature.json')
+        if uki_root is not None and stub_signature.is_file() and not runtime_signature.exists():
+            try:
+                data = integrity['bounded'](stub_signature)
+                runtime_signature.parent.mkdir(mode=0o755, exist_ok=True)
+                with runtime_signature.open('xb') as stream:
+                    stream.write(data)
+            except (OSError, ValueError):
+                print('PAIR BOOT: TPM policy signature unavailable', flush=True)
         if authorized is None and 'boot_integrity_signer_sha256' in manifest:
             raise SafetyError('MASTER requires an embedded boot integrity signer')
         if manifest["kernel_release"] != os.uname().release:
@@ -705,8 +722,14 @@ def boot(config):
         if verity_result:
             hash_loop = run('losetup', '--find', '--show', '--read-only', str(verity_copy))
             table = integrity['verity_table'](verity_result[0], loop, hash_loop)
-            run('dmsetup', 'create', 'pair-root-verity', '--readonly', '--table', table)
+            # This initramfs does not ship the device-mapper udev rules that
+            # complete dmsetup's synchronization cookie. Create the node directly.
+            print('PAIR BOOT: Activating dm-verity for the installed root', flush=True)
+            run('dmsetup', '--noudevsync', '--noudevrules', 'create', 'pair-root-verity',
+                '--readonly', '--table', table)
             verity_open = True
+            run('dmsetup', 'mknodes', 'pair-root-verity')
+            print('PAIR BOOT: Mounting the verified root read-only', flush=True)
             run('mount', '-t', 'ext4', '-o', 'ro,noload,noatime', '/dev/mapper/pair-root-verity', '/sysroot')
         else:
             run("mount", "-t", "ext4", "-o", "rw,noatime", loop, "/sysroot")
@@ -715,10 +738,13 @@ def boot(config):
             runpy.run_path('/usr/lib/no-gpu-test.py')['install'](Path('/sysroot'), state)
         state_loop = persistent['attach'](api, state_image, hardware, Path('/sysroot'), persistent_mounts)
         if verity_open:
-            scratch = Path('/sysroot/var/tmp/gpu-inference')
-            run('mount', '-t', 'tmpfs', '-o', 'nodev,nosuid,mode=0700,uid=1000,gid=1000',
-                'tmpfs', str(scratch))
-            persistent_mounts.append(scratch)
+            for relative, options in (
+                ('var/lib/systemd/linger', 'mode=0755'),
+                ('var/tmp/gpu-inference', 'mode=0700,uid=1000,gid=1000'),
+            ):
+                scratch = Path('/sysroot') / relative
+                run('mount', '-t', 'tmpfs', '-o', 'nodev,nosuid,' + options, 'tmpfs', str(scratch))
+                persistent_mounts.append(scratch)
         run("mount", "--bind", str(models), "/sysroot/models")
         models_mounted = True
         run("mount", "-o", "remount,bind,ro,nodev,nosuid,noexec", "/sysroot/models")
@@ -730,7 +756,12 @@ def boot(config):
                                         "usb_version": manifest["version"], "windows_computer_name": profile.get("windows_computer_name"), "state_schema": 1, "state_loop": state_loop,
                                         "mode": "TEST" if test else ("Unlock" if selected else "Normal"),
                                         "storage_directory": parent.name,
+                                        "boot_observation": integrity['boot_observation'](verity_open),
+                                        **({'verified_root_sha256': manifest['sha256']} if verity_open else {}),
+                                        "uki_root_bound": uki_root is not None,
                                         "usb_device": usb, "usb_unmounted": True, **storage_state})
+        if profile_result == ['standard']:
+            new_json(state / 'standard-diagnostics.json', {'profile': 'standard'})
         # /run survives switch_root; shutdown hook tears down root -> loop -> NTFS.
     except BaseException:
         if models_mounted:
@@ -742,7 +773,7 @@ def boot(config):
         if root_mounted:
             run("umount", "/sysroot")
         if verity_open:
-            run('dmsetup', 'remove', 'pair-root-verity')
+            run('dmsetup', '--noudevsync', '--noudevrules', 'remove', 'pair-root-verity')
         if hash_loop:
             run('losetup', '--detach', hash_loop)
         if loop:

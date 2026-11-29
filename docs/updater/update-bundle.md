@@ -54,7 +54,7 @@ python3 scripts/build-usb.py image --update-bundle --update-sequence 4 \
 
 Its image, payload, report, release fingerprint, and logical inventory are checked again. `update_sequence` must be unique and strictly increasing in the distribution series. The producer rejects release downgrades and unsupported layout, certificate, boot ABI, or state-schema changes.
 
-The updater selects a source using its release fingerprint and the paths, sizes, and SHA-256 hashes of the old managed files. It checks the update receipt after selection. If an initial image and an updated medium have identical fingerprints and managed files, choose a single receipt policy for the distribution.
+For standard bundles using contract 1.3, each inspected `--accepted-bundle` contributes both the original flashed image (`built-media`) and the medium produced by applying that bundle (`updated-media`). Add `--carry-forward-accepted-sources` to retain source conditions that were already verified by those bundles. When both routes have the same release and managed-file fingerprints, updater 1.99.6 selects `built-media` only when GPU-LOGS has no update receipt; a matching manifest SHA-256 and sequence select `updated-media`. A mismatched or damaged receipt stops the update. The manifest sets `minimum_updater` to `1.99.6`. Earlier contract 1.1 bundles remain available as inspected sources under their original immutable lock.
 
 ## Add the 0.9.3 Windows worker maintenance variant
 

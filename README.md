@@ -47,7 +47,8 @@ English versions are linked where available. Links marked (Japanese) lead to Jap
 * **[Windows and Fedora Management Tools (Japanese)](docs/management-ui.md)**: Operation categories, PC names, and legacy registry conversion.
 * **[Operation, Models, and Recovery (Japanese)](docs/user-guide.md)**: How to deploy LLM models, proper shutdown/USB removal procedures, and troubleshooting.
 * **[Ledger Management via Windows (Japanese)](docs/windows-fleet.md)**: Procedures for consolidating registration data from multiple PCs onto a single Windows machine.
-* [Student inference API (Japanese)](docs/pair-usage/student-inference-api.md) — Set up authenticated HTTPS access for student PCs on the campus network.
+* [PAIR Gateway configuration and operations guide (Japanese)](docs/pair-usage/pair-gateway-admin-guide.md) — Configure gateway nodes and manage HTTPS credentials and access tokens.
+* [Connect to the PAIR Gateway Inference API (Japanese)](docs/pair-usage/pair-gateway-client-guide.md)
 * **[Developer Tool Integration (Japanese)](docs/pair-usage/pair-client-setup.md)**: Setting up [VS Code (Japanese)](docs/pair-usage/vscode-pair-parallel-quick-start.md) / [OpenCode (Japanese)](docs/pair-usage/opencode-pair-parallel-quick-start.md) to connect to and utilize your newly created inference node, including image analysis and parallel editing agents.
 * **[Choosing Context Limits (Japanese)](docs/pair-usage/pair-client-setup.md#コンテキスト長の決め方)**: Tune llama.cpp on each inference node and translate the effective context size into VS Code and OpenCode settings.
 

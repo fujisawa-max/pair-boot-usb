@@ -126,6 +126,7 @@ def image_commands(args):
                '--profile', profile, '--manager-output', manager),
         python('build-root-appliance.py', '--source-root', 'build/runtime-root', '--output', args.appliance_output,
                '--version', VERSION, '--size-mib', '6144', '--shared-registry', '--local-console',
+               *(('--debug-console',) if profile == 'standard' and VERSION == '1.1.6' else ()),
                '--network-overlay', 'build/candidate-network-overlay-v1', '--pair-runtime',
                '--signed-modules', args.signed_modules, '--efi-root', 'build/efi-inputs',
                '--fedora-tree', args.fedora_output),
@@ -153,6 +154,10 @@ def image_commands(args):
         bundle = update_output(args)
         source_args = [value for path in args.source_extra for value in ('--source-extra', path)]
         accepted_args = accepted_update_arguments(args)
+        if getattr(args, 'carry_forward_accepted_sources', False):
+            accepted_args.append('--carry-forward-accepted-sources')
+        for version in getattr(args, 'exclude_accepted_version', []):
+            accepted_args.extend(['--exclude-accepted-version', version])
         if getattr(args, 'accepted_worker_merge_fix', None) is not None:
             accepted_args += ['--accepted-worker-merge-fix', args.accepted_worker_merge_fix]
         commands = [python('record-build-source.py', '--output', record, '--repository', getattr(args, 'source_repository', ROOT), *source_args)] + commands
@@ -208,6 +213,10 @@ def main():
     parser.add_argument('--update-sequence', type=int, default=1)
     parser.add_argument('--accepted-image-directory', type=Path, action='append', default=[])
     parser.add_argument('--accepted-bundle', type=Path, action='append', default=[])
+    parser.add_argument('--carry-forward-accepted-sources', action='store_true',
+                        help='preserve previously verified conditions in accepted bundles')
+    parser.add_argument('--exclude-accepted-version', action='append', default=[],
+                        help='omit this release from direct and inherited update sources')
     parser.add_argument('--no-previous-source', action='store_true',
                         help='do not automatically accept the previous archived release')
     parser.add_argument('--accepted-worker-merge-fix', type=Path,

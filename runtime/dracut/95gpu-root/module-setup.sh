@@ -5,6 +5,7 @@ installkernel() {
   hostonly='' instmods -c loop ext4 gpu_unlock
   if [ -f "$moddir/boot-integrity-signer.pem" ]; then
     hostonly='' instmods dm_verity
+    hostonly='' instmods tpm_crb tpm_tis
   fi
   hostonly='' instmods vfat fat nls_cp437 nls_ascii nls_utf8
   hostonly='' instmods nvme ahci sd_mod usb_storage uas xhci_pci ehci_pci
@@ -12,6 +13,12 @@ installkernel() {
   hostonly='' instmods usbhid hid_generic
 }
 install() {
+  if [ -e /usr/lib/x86_64-linux-gnu/libtss2-esys.so.0 ]; then
+    inst_libdir_file 'libtss2-*.so.*' 'x86_64-linux-gnu/libtss2-*.so.*'
+    inst_multiple -o /usr/lib/systemd/system/tpm2.target \
+        /usr/lib/systemd/system-generators/systemd-tpm2-generator \
+        /usr/lib/udev/rules.d/60-tpm-udev.rules
+  fi
   # wait_for_dev in parse-root.sh needs the systemd initqueue service enabled.
   dracut_need_initqueue
   # systemd-sysusers may create mode-000 shadow files. Namespace root has no

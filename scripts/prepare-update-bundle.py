@@ -41,10 +41,15 @@ def json_bytes(raw):
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON')))
 
 
-def contract(profile='standard'):
+def contract(profile='standard', *, legacy_standard=False):
     if profile not in ('standard', 'loan'):
         raise ValueError('Unknown media profile')
-    pin = read_json(ROOT / ('inputs/updater-loan-contract-input.json' if profile == 'loan' else 'inputs/updater-contract-input.json'))
+    if legacy_standard and profile != 'standard':
+        raise ValueError('Legacy contract is only for standard media')
+    pin_name = ('inputs/updater-loan-contract-input.json' if profile == 'loan' else
+                'inputs/updater-contract-v1-input.json' if legacy_standard else
+                'inputs/updater-contract-input.json')
+    pin = read_json(ROOT / pin_name)
     root = ROOT / pin['directory']
     if digest(root / 'CONTENTS.json') != pin['contents_sha256']:
         raise ValueError('Contract transfer pin mismatch')
@@ -363,6 +368,13 @@ def produce(args):
         raise ValueError('Output already exists; preserve it and choose a fresh path')
     profile = getattr(args, 'profile', 'standard')
     module, contract_root, layout, lock_sha = contract(profile)
+    minimum_updater = '1.99.6' if args.accepted_bundle else '1.0.0'
+    declared_minimum = read_json(contract_root / 'schemas/production-v1/manifest.schema.json')['properties']['minimum_updater']
+    if declared_minimum.get('const') != minimum_updater:
+        raise ValueError(
+            f'Pinned updater contract permits minimum_updater={declared_minimum.get("const")!r}; '
+            f'this bundle requires {minimum_updater}. Obtain a compatible pinned contract before generation'
+        )
     version = read_json(args.source_root / 'config/release.json')['version']
     output = bundle_destination(args.output, args.repository, version, profile, args.update_sequence)
     image_dir = ordinary(args.image_directory, True)
@@ -422,9 +434,18 @@ def produce(args):
         accepted = []
         for index, directory in enumerate(args.accepted_image_directory):
             old = inspect(directory, scratch / f'source-{index}', args.inspection_sysroot, layout, module)
-            accepted.append(source_entry(old, 'source-' + str(index)))
+            entry = source_entry(old, 'source-' + str(index))
+            if entry['release']['version'] not in args.exclude_accepted_version:
+                accepted.append(entry)
+        built_fingerprints = {source_fingerprint(entry) for entry in accepted
+                              if entry['kind'] == 'built-media'}
         for index, manifest_path in enumerate(args.accepted_bundle):
-            previous = module['check'](read_json(manifest_path), 'manifest', contract_root)
+            previous = read_json(manifest_path)
+            if profile == 'standard' and previous.get('contract_revision') == 1:
+                previous_module, previous_root, _, _ = contract('standard', legacy_standard=True)
+            else:
+                previous_module, previous_root = module, contract_root
+            previous = previous_module['check'](previous, 'manifest', previous_root)
             if previous['update_sequence'] >= args.update_sequence:
                 raise ValueError('Update sequence must increase beyond every accepted bundle')
             previous_root = ordinary(manifest_path.parent, True)
@@ -442,10 +463,43 @@ def produce(args):
                           image=previous_root / previous['image']['path'])
             if old['release'] != previous['release'] or old['logical_inventory'] != previous['logical_inventory']:
                 raise ValueError('Previous manifest differs from actual filesystems')
+            built = source_entry(old, f'built-{index}')
+            fingerprint = source_fingerprint(built)
+            excluded = old['release']['version'] in args.exclude_accepted_version
+            if (not excluded and built['kind'] == 'built-media'
+                    and fingerprint not in built_fingerprints):
+                accepted.append(built)
+                built_fingerprints.add(fingerprint)
             entry = source_entry(old, f'updated-{index}')
             entry.update(kind='updated-media', update_sequence=previous['update_sequence'],
                          prior_manifest_sha256=digest(manifest_path))
-            accepted.append(entry)
+            if not excluded:
+                accepted.append(entry)
+            if args.carry_forward_accepted_sources:
+                if profile != 'standard' or previous['contract_revision'] != layout['contract_revision']:
+                    raise ValueError('Carry-forward requires a standard bundle using the current contract revision')
+                known = set()
+                for accepted_source in accepted:
+                    receipt = ((accepted_source['prior_manifest_sha256'], accepted_source['update_sequence'])
+                               if accepted_source['kind'] == 'updated-media' else None)
+                    known.add((source_fingerprint(accepted_source), receipt))
+                origin = f"{previous['release']['version'].replace('.', '-')}-s{previous['update_sequence']}"
+                for inherited in previous['accepted_sources']:
+                    if inherited['release']['version'] in args.exclude_accepted_version:
+                        continue
+                    carried = dict(inherited)
+                    carried_id = f"carried-{origin}-{inherited['id']}"
+                    if len(carried_id) > 80:
+                        suffix = hashlib.sha256(inherited['id'].encode('ascii')).hexdigest()[:16]
+                        carried_id = f"carried-{origin}-{suffix}"
+                    carried['id'] = carried_id
+                    receipt = ((carried['prior_manifest_sha256'], carried['update_sequence'])
+                               if carried['kind'] == 'updated-media' else None)
+                    identity = (source_fingerprint(carried), receipt)
+                    if identity in known:
+                        continue
+                    accepted.append(carried)
+                    known.add(identity)
         accepted.append(source_entry(target, 'initial-current-media'))
         maintenance = []
         if getattr(args, 'accepted_worker_merge_fix', None) is not None:
@@ -453,7 +507,7 @@ def produce(args):
                                                    args.repository, module, contract_root)
             accepted.append(entry)
             maintenance.append(proof)
-        require_distinct_sources(accepted)
+        require_distinct_sources(accepted, match_receipts=bool(args.accepted_bundle))
         managed = []
         for item in target['managed_files']:
             path = output / 'payload' / item['path']; path.parent.mkdir(parents=True, exist_ok=True)
@@ -467,7 +521,8 @@ def produce(args):
                   'contract_lock_sha256': lock_sha, 'logical_files_verified': len(target['logical_inventory']),
                   'module_cms_signatures_verified': 6, 'filesystems_verified': True,
                   'media_profile': getattr(args, 'profile', 'standard'),
-                  'updater_support': 'existing standard contract' if layout['contract_revision'] == 1 else 'requires updater implementation of proposed loan contract 1.2',
+                  'updater_support': ('requires updater 1.99.6 with pinned standard contract 1.3' if profile == 'standard' else
+                                      'requires updater implementation of proposed loan contract 1.2'),
                   'scope': 'producer only; LOGS merge helper and updater raw worker are separate implementations',
                   'native_hardware_tested': False}
         report_path = output / 'reports/verification.json'; report_path.write_bytes(canonical(report))
@@ -476,7 +531,7 @@ def produce(args):
             raise ValueError('Image readback report changed during update bundle generation')
         (output / 'reports/shared-media-verification.json').write_bytes(readback)
         manifest = {'contract_version': 1, 'contract_revision': layout['contract_revision'], 'contract_lock_sha256': lock_sha,
-                    'helper_protocol': 1, 'kind': 'pair-boot-usb-update', 'minimum_updater': '1.0.0',
+                    'helper_protocol': 1, 'kind': 'pair-boot-usb-update', 'minimum_updater': minimum_updater,
                     'layout': {'id': layout['id'], 'sha256': digest(contract_root / module['PROFILE'])},
                     'producer': {'id': 'pair-boot-usb', 'version': target['release']['version'],
                                  'commit': source['commit'], 'worktree_sha256': source['worktree_sha256'],
@@ -521,10 +576,14 @@ def source_fingerprint(source):
     return release, files
 
 
-def require_distinct_sources(sources):
+def require_distinct_sources(sources, *, match_receipts=False):
     seen = {}
     for source in sources:
         fingerprint = source_fingerprint(source)
+        if match_receipts:
+            receipt = ((source['prior_manifest_sha256'], source['update_sequence'])
+                       if source['kind'] == 'updated-media' else None)
+            fingerprint = fingerprint, receipt
         if fingerprint in seen:
             raise ValueError(
                 f"Indistinguishable accepted sources: {seen[fingerprint]} and {source['id']}. "
@@ -614,6 +673,10 @@ def main():
     parser.add_argument('--repository', type=Path, default=ROOT)
     parser.add_argument('--accepted-image-directory', type=Path, action='append', default=[])
     parser.add_argument('--accepted-bundle', type=Path, action='append', default=[], help='previous verified bundle manifest, for updated-media receipts')
+    parser.add_argument('--carry-forward-accepted-sources', action='store_true',
+                        help='preserve source conditions already verified by each accepted bundle')
+    parser.add_argument('--exclude-accepted-version', action='append', default=[],
+                        help='omit a release version from direct and carried accepted-source conditions')
     parser.add_argument('--accepted-worker-merge-fix', type=Path,
                         help='explicit accepted-source.json for the pinned 0.9.3 Windows worker maintenance fix')
     parser.add_argument('--update-sequence', type=int, default=1)
@@ -622,6 +685,13 @@ def main():
                         help='keep the verified image only in the bundle after successful generation')
     args = parser.parse_args()
     if args.update_sequence < 1: parser.error('Positive update sequence required')
+    if args.carry_forward_accepted_sources and not args.accepted_bundle:
+        parser.error('--carry-forward-accepted-sources requires --accepted-bundle')
+    if args.carry_forward_accepted_sources and args.profile != 'standard':
+        parser.error('Accepted-source carry-forward is available only for standard bundles')
+    if any(not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version)
+           for version in args.exclude_accepted_version):
+        parser.error('--exclude-accepted-version requires a strict numeric release version')
     produce(args)
 
 

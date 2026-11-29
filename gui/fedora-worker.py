@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent / 'toolkit'
@@ -24,7 +25,7 @@ spec.loader.exec_module(core)
 RUN_ROOT = Path('/run/gpu-linux-gui')
 OPERATIONS = {'environment', 'config-open', 'config-close', 'status', 'collect', 'merge', 'deploy',
               'registry-read', 'candidate-name', 'convert', 'name', 'registration-preview', 'register', 'mok-check', 'mok-import', 'mok-delete',
-              'mok-revoke-import', 'mok-revoke-delete'}
+              'mok-revoke-import', 'mok-revoke-delete', 'gateway-encrypt'}
 
 
 def run(args, secret_input=None, allowed=(0,)):
@@ -250,6 +251,20 @@ def dispatch(request, password=None):
     operation = request.get('operation')
     if operation not in OPERATIONS or any(key in request for key in ('password', 'argv', 'command', 'tools_path')):
         raise ValueError('対応していない操作要求です。')
+    if operation == 'gateway-encrypt':
+        tool = HERE.parent / 'tools/check-pair-gateway-bundle.py'
+        with tempfile.TemporaryDirectory(dir=RUN_ROOT) as directory:
+            target = Path(directory) / 'pair-gateway-v2.cred'
+            args = ['/usr/bin/python3', '-I', str(tool), '--output', str(target)]
+            for name in ('directory', 'dns-name', 'trusted-ca', 'policy-public-key', 'policy-key-sha256'):
+                value = request[name]
+                if not isinstance(value, str) or not value or len(value) > 4096:
+                    raise ValueError('Invalid credential enrollment input')
+                args.append(f'--{name}={value}')
+            result = subprocess.run(args, capture_output=True, text=True, timeout=45)
+            if result.returncode:
+                raise ValueError(result.stderr.strip())
+            return {'encrypted': target.read_text(encoding='ascii')}
     if operation == 'environment':
         return environment()
     if operation == 'config-close':

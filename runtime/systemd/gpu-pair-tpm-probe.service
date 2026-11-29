@@ -1,0 +1,13 @@
+[Unit]
+Description=PAIR BOOT TPM automatic test credential decryption
+ConditionPathExists=/etc/gpu-root/debug-shell-enabled.json
+Requires=gpu-root-storage-guard.service
+After=gpu-root-storage-guard.service systemd-pcrphase.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/gpu-root/pair-tpm-probe.py probe
+TimeoutStartSec=25
+
+[Install]
+WantedBy=multi-user.target

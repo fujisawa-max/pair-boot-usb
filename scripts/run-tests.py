@@ -23,7 +23,7 @@ for number, path in enumerate(sorted((root / 'tests').glob('test-*.py'))):
     spec.loader.exec_module(module)
     suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
 # Execute the received contract fixtures only after verifying their transfer pin.
-contract = runpy.run_path(str(root / 'scripts/prepare-update-bundle.py'))['contract']()
+contract = runpy.run_path(str(root / 'scripts/prepare-update-bundle.py'))['contract']('standard', legacy_standard=True)
 path = contract[1] / 'tests/test_production_contract.py'
 spec = importlib.util.spec_from_file_location('updater_contract_fixtures', path)
 module = importlib.util.module_from_spec(spec)

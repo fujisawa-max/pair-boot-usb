@@ -1,6 +1,30 @@
 {
   "gateway": {"ja": "学生向けAPIの端末登録", "en": "Student API node enrollment"},
+  "debug_settings": {"ja": "デバッグ表示の設定", "en": "Debug display settings"},
+  "enabled": {"ja": "有効", "en": "Enabled"},
+  "option": {"ja": "設定", "en": "Option"},
+  "show_debug": {"ja": "デバッグ機能を表示", "en": "Show debug tools"},
+  "windows.GatewayCredentials": {"ja": "PAIR Gateway / 認証情報", "en": "PAIR Gateway / Credentials"},
+  "windows.GatewayCredentials.description": {"ja": "Windowsの候補情報をまとめて選び、ノードごとの認証情報4ファイルを生成します。", "en": "Select Windows inventory files to generate four credential files per node."},
+  "gateway_generate": {"ja": "新しいCAとノード別の認証情報を生成", "en": "Generate a new CA and credentials for each node"},
+  "gateway_inventory_nodes": {"ja": "Windowsの候補情報JSONからノードを選択", "en": "Select nodes from Windows inventory JSON"},
+  "gateway_invalid_candidate": {"ja": "候補情報JSONが無効か、端末が重複しています。", "en": "An inventory file is invalid or identifies a duplicate node."},
+  "gateway_reuse_ca": {"ja": "既存CAとtoken.jsonを使って発行", "en": "Issue using an existing CA and token.json"},
+  "gateway_ca_key": {"ja": "管理用の暗号化CA秘密鍵を選択", "en": "Select the administrator's encrypted CA private key"},
+  "gateway_token_metadata": {"ja": "既存のtoken.jsonを選択", "en": "Select the existing token.json"},
+  "gateway_nodes": {"ja": "GPUノード名を空白区切りで入力", "en": "Enter GPU node names separated by spaces"},
+  "gateway_count": {"ja": "トークン件数", "en": "Token count"},
+  "gateway_expiry": {"ja": "トークン有効期限（YYYY-MM-DD または +日数）", "en": "Token expiry (YYYY-MM-DD or +days)"},
+  "gateway_days": {"ja": "ノード証明書の有効日数", "en": "Node certificate validity in days"},
+  "gateway_encrypt": {"ja": "認証情報をこの端末のTPMで暗号化", "en": "Encrypt credentials with this node's TPM"},
+  "gateway_policy_key": {"ja": "承認済みPCRポリシー公開鍵を選択", "en": "Select the approved PCR policy public key"},
+  "gateway_policy_digest": {"ja": "承認済み公開鍵ファイルのSHA-256を入力", "en": "Enter the approved public key file SHA-256"},
+  "gateway_cred_destination": {"ja": "管理用USBの保存先、または書き込み可能な登録済みGPU-Linuxを選択", "en": "Choose a folder on the administrator USB or the writable registered GPU-Linux folder"},
+  "gateway_cred_exists": {"ja": "保存先に pair-gateway-v2.cred が既にあります。", "en": "The destination already contains pair-gateway-v2.cred."},
   "gateway_request": {"ja": "端末鍵と公開CSRを生成", "en": "Generate node key and public CSR"},
+  "gateway_bundle_check": {"ja": "持参した認証情報4ファイルを照合", "en": "Check the four gateway credential files"},
+  "gateway_bundle_directory": {"ja": "管理USB上の対象ノード用フォルダを選択", "en": "Select the node folder on the administrator USB"},
+  "gateway_bundle_verified": {"ja": "共通DNS名、承認済みCA、端末鍵と証明書、トークン期限を照合しました。", "en": "The DNS name, trusted CA, node key, certificate, and token expiry passed verification."},
   "gateway_verify": {"ja": "返却されたサーバー証明書を照合", "en": "Verify the returned server certificate"},
   "gateway_dns": {"ja": "授業用の共通DNS名", "en": "Shared DNS name for the class"},
   "gateway_parent": {"ja": "管理者専用の保存先フォルダを選択", "en": "Select an owner-only storage folder"},
@@ -15,8 +39,8 @@
     "en": "PAIR BOOT Manager"
   },
   "pc-info": {
-    "ja": "PC情報の取得",
-    "en": "PC information"
+    "ja": "PC情報・認証情報",
+    "en": "PC information and credentials"
   },
   "registry": {
     "ja": "台帳管理",

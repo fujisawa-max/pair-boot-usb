@@ -71,6 +71,9 @@ def main():
     parser.add_argument("--shared-registry", action="store_true", help="read same-USB GPU-LOGS external fleet registry")
     parser.add_argument("--diagnostic", action="store_true", help="single baseline entry; display USB/input state without NTFS writes")
     parser.add_argument("--local-console", action="store_true", help="show the local PAIR startup and power menu")
+    parser.add_argument("--debug-console", action="store_true", help="enable an explicitly privileged tty4 shell for controlled development builds")
+    parser.add_argument("--tpm-probe-packages", type=Path, help="directory of pinned TPM probe packages for a debug build")
+    parser.add_argument("--unattended-trial", action="store_true", help="enable measured Normal-mode unattended testing")
     parser.add_argument("--network-overlay", type=Path, help="verified candidate-network overlay under build/")
     parser.add_argument("--storage-directory", default="GPU-Linux", help="single safe folder on selected NTFS volume")
     parser.add_argument("--fedora-tree", type=Path, help="verified Fedora Live tree under build/")
@@ -95,6 +98,12 @@ def main():
                        capture_output=True, check=True, timeout=15)
     if args.diagnostic and args.local_console:
         parser.error("diagnostic and local-console are separate boot modes")
+    if args.debug_console and not args.local_console:
+        parser.error("debug-console requires local-console")
+    if args.tpm_probe_packages and not args.debug_console:
+        parser.error("tpm-probe-packages requires debug-console")
+    if args.unattended_trial and not (args.tpm_probe_packages and args.boot_integrity_signer):
+        parser.error("unattended-trial requires TPM packages and a boot integrity signer")
     output = args.output.resolve()
     if output.exists() or not output.is_relative_to((ROOT / "build").resolve()) or output == ROOT / "build":
         parser.error("output must be a fresh directory below build/")
@@ -147,6 +156,15 @@ def main():
         return result
     require_empty_home(args.source_root)
     shutil.copytree(args.source_root, stage, symlinks=True, copy_function=copy_stage_file)
+    if args.tpm_probe_packages:
+        for item in json.loads((ROOT / 'inputs/tpm-probe-inputs.json').read_text()):
+            package = args.tpm_probe_packages / item['url'].rsplit('/', 1)[1]
+            if not package.is_file() or package.is_symlink():
+                raise ValueError('Missing pinned TPM probe package: ' + item['package'])
+            with package.open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != item['sha256']:
+                    raise ValueError('TPM probe package hash mismatch: ' + item['package'])
+            run('dpkg-deb', '-x', str(package), str(stage))
     if args.network_overlay:
         overlay = args.network_overlay.resolve()
         if not overlay.is_relative_to((ROOT / "build").resolve()):
@@ -157,7 +175,8 @@ def main():
         shutil.copytree(overlay, stage, symlinks=True, dirs_exist_ok=True)
     # All changes below affect this generated staging tree only.
     for path in ("dev", "proc", "sys", "run", "tmp", "work", "out", "models", "home/gpu", "root", "usr/local/bin",
-                 "persist", "var/lib/gpu-root", "var/lib/gpu-bench", "var/cache/gpu-inference", "var/tmp/gpu-inference"):
+                 "persist", "var/lib/gpu-root", "var/lib/gpu-bench", "var/lib/systemd/linger",
+                 "var/cache/gpu-inference", "var/tmp/gpu-inference"):
         (stage / path).mkdir(parents=True, exist_ok=True)
     for path in ("tmp", "var/tmp"):
         (stage / path).chmod(0o1777)
@@ -165,9 +184,9 @@ def main():
     write(stage, "/etc/hostname", "")
     write(stage, "/etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n")
     write(stage, "/etc/fstab", "# Root loop and backing NTFS are managed by the initramfs; no Windows mounts here.\n")
-    write(stage, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\ngpu:x:1000:1000:GPU user:/home/gpu:/bin/bash\npair-gateway:x:997:997:PAIR gateway:/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
-    write(stage, "/etc/group", "root:x:0:\ngpu:x:1000:\npair-gateway:x:997:\nnogroup:x:65534:\n")
-    write(stage, "/etc/shadow", "root:!:20000:0:99999:7:::\ngpu:!:20000:0:99999:7:::\n").chmod(0o600)
+    write(stage, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\ngpu:x:1000:1000:GPU user:/home/gpu:/bin/bash\npair-gateway:x:997:997:PAIR gateway:/nonexistent:/usr/sbin/nologin\nmessagebus:x:996:996:System Message Bus:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:995:995:systemd Network Management:/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
+    write(stage, "/etc/group", "root:x:0:\ngpu:x:1000:\npair-gateway:x:997:\nmessagebus:x:996:\nsystemd-network:x:995:\nnogroup:x:65534:\n")
+    write(stage, "/etc/shadow", "root:!:20000:0:99999:7:::\ngpu:!:20000:0:99999:7:::\nmessagebus:!:20000:0:99999:7:::\n").chmod(0o600)
     symlink(stage, "/var/lib/dbus/machine-id", "/etc/machine-id")
     for path in stage.glob("etc/ssh/ssh_host_*"):
         path.unlink()
@@ -202,14 +221,26 @@ def main():
     if args.local_console:
         image_info['console_layout'] = {'logs': '/dev/tty1', 'pair': '/dev/tty3'}
         image_info["local_pair_menu"] = "startup-and-exit-v1"
+    if args.debug_console:
+        image_info['local_debug_console'] = 'root-shell-tty4-v1'
     if args.network_overlay:
         image_info["dns_service"] = "systemd-resolved with DHCP DNS and system D-Bus"
     write(stage, "/usr/lib/gpu-root/image.json", json.dumps(image_info, indent=2) + "\n")
     shutil.copy2(ROOT / "runtime/initialize-identity.py", stage / "usr/lib/gpu-root/initialize-identity.py")
     shutil.copy2(ROOT / "runtime/announce-usb-ready.py", stage / "usr/lib/gpu-root/announce-usb-ready.py")
-    for helper in ("pair-console.py", "boot-banner.py", "pair-session.py", "release-info.py", "console-layout.py", "pair-gateway.py"):
+    for helper in ("pair-console.py", "pair-console-tmux.conf", "pair-diagnostics.py", "boot-banner.py", "pair-session.py",
+                   "release-info.py", "console-layout.py", "pair-gateway.py"):
         shutil.copy2(ROOT / "runtime" / helper, stage / "usr/lib/gpu-root" / helper)
     shutil.copy2(ROOT / "runtime/prepare-shutdown.py", stage / "usr/lib/gpu-root/prepare-shutdown.py")
+    if args.tpm_probe_packages:
+        shutil.copy2(ROOT / 'runtime/pair-tpm-probe.py', stage / 'usr/lib/gpu-root')
+        symlink(stage, "/etc/systemd/system/multi-user.target.wants/gpu-pair-tpm-probe.service",
+                "/usr/lib/systemd/system/gpu-pair-tpm-probe.service")
+    if args.unattended_trial:
+        shutil.copy2(ROOT / 'runtime/pair-tpm-credentials.py', stage / 'usr/lib/gpu-root')
+        write(stage, "/etc/gpu-root/unattended-trial", "1\n")
+        write(stage, "/etc/systemd/system/gpu-pair.service.d/30-tpm-credentials.conf",
+              "[Unit]\nWants=gpu-pair-tpm-credentials.service\nAfter=gpu-pair-tpm-credentials.service\n")
     if args.pair_runtime:
         runpy.run_path(str(ROOT / "scripts/stage-pair-runtime.py"))["stage"](stage)
     # PAIR downloads into its user's llama.cpp cache. Keep it on the Linux root,
@@ -221,6 +252,12 @@ def main():
     shutil.copy2(ROOT / "runtime/pair-local.sh", stage / "usr/local/bin/gpu-pair")
     (stage / "usr/local/bin/gpu-pair").chmod(0o755)
     for unit in (ROOT / "runtime/systemd").glob("*.service"):
+        if unit.name == 'gpu-pair-tpm-credentials.service' and not args.unattended_trial:
+            continue
+        if unit.name == 'gpu-pair-tpm-probe.service' and not args.tpm_probe_packages:
+            continue
+        if unit.name == 'gpu-pair-debug-shell.service' and not args.debug_console:
+            continue
         shutil.copy2(unit, stage / "usr/lib/systemd/system" / unit.name)
     for name in ("caddy", "keepalived", "nftables"):
         symlink(stage, f"/etc/systemd/system/{name}.service", "/dev/null")
@@ -233,12 +270,18 @@ def main():
         symlink(stage, "/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf")
     mask_console_logins(stage)
     if args.local_console:
-        for terminal in (1, 2, 3):
+        for terminal in (1, 2, 3, 4):
             symlink(stage, f"/etc/systemd/system/getty@tty{terminal}.service", "/dev/null")
         write(stage, "/etc/systemd/journald.conf.d/20-pair-console.conf",
               "[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\nRuntimeKeepFree=32M\nForwardToConsole=no\nForwardToWall=no\n")
         symlink(stage, "/etc/systemd/system/multi-user.target.wants/gpu-pair.service",
                 "/usr/lib/systemd/system/gpu-pair.service")
+        symlink(stage, "/etc/systemd/system/multi-user.target.wants/gpu-pair-diagnostics.service",
+                "/usr/lib/systemd/system/gpu-pair-diagnostics.service")
+        if args.debug_console:
+            write(stage, "/etc/gpu-root/debug-shell-enabled.json", "{\"enabled\":true}\n")
+            symlink(stage, "/etc/systemd/system/multi-user.target.wants/gpu-pair-debug-shell.service",
+                    "/usr/lib/systemd/system/gpu-pair-debug-shell.service")
     symlink(stage, "/etc/systemd/system/multi-user.target.requires/gpu-root-storage-guard.service",
             "/usr/lib/systemd/system/gpu-root-storage-guard.service")
     symlink(stage, "/etc/systemd/system/multi-user.target.wants/dracut-shutdown.service", "/usr/lib/systemd/system/dracut-shutdown.service")
@@ -294,7 +337,10 @@ def main():
                "--tmpfs", "/tmp", "--clearenv", "--setenv", "PATH", "/usr/sbin:/usr/bin:/sbin:/bin",
                "--setenv", "HOME", "/root", "--setenv", "LC_ALL", "C", "--"]
     # No host kernel discovery, host devices, installer or firmware configuration.
-    run(*command, "dracut", "--tmpdir", "/tmp", "--no-hostonly", "--no-hostonly-cmdline", "--no-compress", "--reproducible", "--modules", "bash systemd systemd-initrd dracut-systemd kernel-modules gpu-root shutdown",
+    dracut_modules = "bash systemd systemd-initrd dracut-systemd kernel-modules gpu-root shutdown"
+    if args.unattended_trial:
+        dracut_modules += " systemd-pcrphase"
+    run(*command, "dracut", "--tmpdir", "/tmp", "--no-hostonly", "--no-hostonly-cmdline", "--no-compress", "--reproducible", "--modules", dracut_modules,
         "--omit", "network network-legacy network-manager crypt lvm mdraid resume", "/out/boot/initramfs.img", KERNEL)
     shutil.copy2(stage / f"boot/vmlinuz-{KERNEL}", tree / "boot/vmlinuz")
     shutil.copy2(tree / "boot/initramfs.img", stage / f"boot/initramfs-{KERNEL}.img")

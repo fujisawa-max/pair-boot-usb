@@ -1,0 +1,15 @@
+{
+  "contract_version": 1,
+  "contract_revision": 3,
+  "files": {
+    "inputs/production-contract-v1.lock.json": "62cd3c41830dd98a3fe0a94051d512e32841ecb1cc757b3cc4fe71daaaa8946e",
+    "schemas/production-v1/README.md": "7e818787632f91502863793a2cdf5d37f4cf47d04bb743bca0812c10d4b57396",
+    "schemas/production-v1/layout.schema.json": "7190ca3048fc2b6559f0372205e566a20cb7739a880899630506aec507b1f887",
+    "schemas/production-v1/helper-receipt.schema.json": "a9e6f9d641c747da7a3469313e3c9e5d00f8cb0eae8861f83d285061f3e4014c",
+    "schemas/production-v1/validate.py": "7b0717823e59d3c864e8b56ecea264849c69e00759cb91c7f77b0c7ea49a5728",
+    "schemas/production-v1/manifest.schema.json": "0a7932a5c1f0969f6bcfa0f89aaf95dead790a63e78ef42772c5794d583d0a39",
+    "schemas/production-v1/helper-request.schema.json": "9d6b80d7c44e225c136d27b8aedd80c50bada40e2c952f0b4d1bfff37b6e6637",
+    "tests/fixtures/production-v1/manifest.json": "630973f881363dccfe529e6a4635ca7ec268eef179cb638c3c497c7be0f069c6",
+    "inputs/layouts/production-v1/pair-r3-gpt512-v1.json": "42bc4c384760d9a9bbb12dfc5fdfb3f25d55b1e2d84bf597693635d6b936a393"
+  }
+}

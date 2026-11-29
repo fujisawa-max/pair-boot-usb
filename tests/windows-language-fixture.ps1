@@ -14,6 +14,7 @@ function Control {return [pscustomobject]@{Text='';AccessibleName=''}}
 $form=Control;$description=Control;$footer=Control
 $fileButton=Control;$outputButton=Control;$run=Control;$help=Control;$detail=Control
 $loadButton=Control;$candidateButton=Control;$usbStorage=Control;$diagnosticsButton=Control
+$showDebug=Control
 $script:Rows=@{folder=[pscustomobject]@{Items=@((Control),(Control))}}
 $script:Rows.folder.Items[1].Text='KEEP-FOLDER'
 $tabs=[pscustomobject]@{TabPages=@([pscustomobject]@{Tag='registry';Text=''})}

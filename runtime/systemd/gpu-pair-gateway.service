@@ -3,6 +3,7 @@ Description=PAIR student HTTPS gateway
 BindsTo=gpu-pair-session.service
 PartOf=gpu-pair-session.service
 After=gpu-pair-session.service
+CollectMode=inactive-or-failed
 ConditionPathExists=/run/gpu-root/state.json
 
 [Service]

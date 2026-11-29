@@ -99,7 +99,10 @@ class BootIntegrityTests(unittest.TestCase):
                 runtime['verify_master'](tree, approved)
             (tree / runtime['MANIFEST']).write_bytes(payload.read_bytes())
             (tree / runtime['SIGNATURE']).write_bytes(signature.read_bytes())
-            self.assertEqual(runtime['verify_master'](tree, approved), master.read_bytes())
+            profile = []
+            self.assertEqual(runtime['verify_master'](tree, approved, profile_result=profile),
+                             master.read_bytes())
+            self.assertEqual(profile, ['loan'])
             installed = base / 'installed-root.img'
             installed.write_bytes(root.read_bytes())
             signed_metadata = json.loads(runtime['verify_master'](tree, approved))

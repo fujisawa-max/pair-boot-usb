@@ -28,6 +28,13 @@ def usb_notice(state_path=Path('/run/gpu-root/state.json'),
         return 'KEEP USB INSERTED: removal was not verified.\nReason: ' + str(error)
 
 
+def usb_status():
+    # Use fixed strings in the tmux status. The menu retains detailed reasons.
+    if usb_notice().startswith('USB CAN BE REMOVED NOW:'):
+        return 'BOOT USB: SAFE TO REMOVE'
+    return 'BOOT USB: KEEP CONNECTED (removal not verified)'
+
+
 def start_pair():
     # This existing launcher drops UID and groups before executing PAIR.
     return subprocess.run(['/usr/local/bin/gpu-pair'], check=False).returncode
@@ -53,8 +60,9 @@ def terminal_restore(source):
 
 
 def menu(notice, source, output, launch=start_pair, power=request_power, wait=wait_for_shutdown,
-         restore=None):
+         restore=None, autostart=False):
     first = True
+    pair_result = None
     while True:
         if restore is not None:
             # Recover canonical input even if the TUI crashed in raw mode.
@@ -63,9 +71,21 @@ def menu(notice, source, output, launch=start_pair, power=request_power, wait=wa
             print('\033[0m\033[?25h', end='', file=output)
         banner = runpy.run_path(str(Path(__file__).with_name('boot-banner.py')))
         banner['display'](output)
-        print('Ctrl+Alt+F1: logs | F2: maintenance | F3: PAIR', file=output)
+        diagnostics = ' | Ctrl+Alt+F2: diagnostics' if Path('/run/gpu-root/standard-diagnostics.json').is_file() else ''
+        print('Ctrl+Alt+F1: logs' + diagnostics + ' | Ctrl+Alt+F3: PAIR', file=output)
         print(('USB check at startup:\n' + notice), file=output)
         print('Reinsert the boot USB before booting this PC again.', file=output)
+        if pair_result is not None:
+            print('\n' + pair_result, file=output)
+        if autostart:
+            autostart = False
+            print('Starting PAIR automatically.', file=output, flush=True)
+            try:
+                pair_result = f'PAIR exited (status={launch()}).'
+                first = False
+            except OSError as error:
+                pair_result = f'PAIR could not start: {error}'
+            continue
         print('\n1. ' + ('Start PAIR' if first else 'Restart PAIR'), file=output)
         print('2. Restart PC\n3. Power off PC', file=output)
         print('Choose 1-3 [Enter = 1]: ', end='', file=output, flush=True)
@@ -78,9 +98,9 @@ def menu(notice, source, output, launch=start_pair, power=request_power, wait=wa
             try:
                 status = launch()
                 first = False
-                print(f'\nPAIR exited (status={status}).', file=output, flush=True)
+                pair_result = f'PAIR exited (status={status}).'
             except OSError as error:
-                print(f'\nPAIR could not start: {error}', file=output, flush=True)
+                pair_result = f'PAIR could not start: {error}'
         elif choice in ('2', '3'):
             action = {'2': 'reboot', '3': 'poweroff'}[choice]
             try:
@@ -101,10 +121,36 @@ def menu(notice, source, output, launch=start_pair, power=request_power, wait=wa
 def main():
     if os.geteuid() != 0 or not Path('/run/gpu-root/state.json').is_file():
         sys.exit('Managed GPU Linux root and service privileges are required.')
+    if sys.argv[1:] == ['--usb-status']:
+        print(usb_status())
+        return 0
+    tmux = Path('/usr/bin/tmux')
+    config = Path('/usr/lib/gpu-root/pair-console-tmux.conf')
+    if (sys.argv[1:] != ['--console-pane'] and sys.stdin.isatty() and sys.stdout.isatty()
+            and tmux.is_file() and config.is_file()):
+        # PID 1 supervises the client and server in the same service cgroup.
+        os.execv(tmux, [str(tmux), '-S', '/run/gpu-root/pair-console.sock',
+                         '-f', str(config), 'new-session', '-s', 'pair',
+                         '/usr/bin/python3', '/usr/lib/gpu-root/pair-console.py', '--console-pane'])
     # Ctrl-C may stop PAIR, but must not kill the menu supervisor. A caught
     # handler is reset to the default when the child execs the PAIR launcher.
     signal.signal(signal.SIGINT, lambda *_: None)
-    return menu(usb_notice(), sys.stdin, sys.stdout, restore=terminal_restore(sys.stdin))
+    state = Path('/run/gpu-root')
+    autostart = False
+    if Path('/etc/gpu-root/unattended-trial').is_file():
+        boot = json.loads((state / 'state.json').read_text())
+        observations = boot.get('boot_observation', {})
+        if (boot.get('mode') == 'Normal' and boot.get('verified_root_sha256')
+                and observations.get('secure_boot') is True
+                and observations.get('setup_mode') is False
+                and Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()):
+            try:
+                with (state / 'pair-autostart-attempted').open('xb'):
+                    autostart = True
+            except FileExistsError:
+                pass
+    return menu(usb_notice(), sys.stdin, sys.stdout, restore=terminal_restore(sys.stdin),
+                autostart=autostart)
 
 
 if __name__ == '__main__':

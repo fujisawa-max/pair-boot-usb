@@ -200,6 +200,14 @@ def main():
         raise ValueError("Master filesystem release differs from external manifest")
     if "User:     0" not in debug("stat /etc/passwd"):
         raise ValueError("Master root ownership is incorrect")
+    passwd = [line.split(':') for line in debug('cat /etc/passwd').splitlines()]
+    groups = [line.split(':') for line in debug('cat /etc/group').splitlines()]
+    users = [row for row in passwd if row[0] == 'systemd-network']
+    network_groups = [row for row in groups if row[0] == 'systemd-network']
+    if (len(users) != 1 or len(network_groups) != 1 or len(users[0]) != 7
+            or len(network_groups[0]) != 4 or users[0][2] == '0'
+            or users[0][3] != network_groups[0][2] or users[0][-1] != '/usr/sbin/nologin'):
+        raise ValueError('Master lacks the dedicated systemd-network service account')
     if "Size: 0" not in debug("stat /etc/machine-id"):
         raise ValueError("Master contains a machine ID")
     if "File not found" not in subprocess.run(["debugfs", "-R", "stat /etc/ssh/ssh_host_ed25519_key", str(master)],
@@ -293,7 +301,9 @@ def main():
             signer.write_bytes(data[offset:offset+size])
             verity = []
             integrity['verify_master'](tree, signer, verity_result=verity)
-        if verity and (not any(Path(name).name == 'dmsetup' for name in entries)
+        if not verity:
+            raise ValueError('Signed MASTER lacks dm-verity data')
+        if (not any(Path(name).name == 'dmsetup' for name in entries)
                        or not any('/dm-verity.ko' in name for name in entries)):
             raise ValueError('Verity dependencies are missing from initramfs')
     elif any((tree / path).exists() or (tree / path).is_symlink() for path in integrity_files):
@@ -386,6 +396,23 @@ def main():
         if inside.get('local_maintenance_console') and 'KillSignal=SIGHUP' not in debug('cat /usr/lib/systemd/system/gpu-root-console.service'):
             raise ValueError('Maintenance console lacks graceful shutdown signal')
     locked_console = inside.get('console_login_policy') == 'disabled'
+    debug_console = inside.get('local_debug_console') == 'root-shell-tty4-v1'
+    if inside.get('local_debug_console') not in (None, 'root-shell-tty4-v1'):
+        raise ValueError('Unknown local debug console policy')
+    if debug_console:
+        if not locked_console or inside.get('local_maintenance_console') or inside.get('console_layout') != {
+                'logs': '/dev/tty1', 'pair': '/dev/tty3'}:
+            raise ValueError('Debug shell must coexist with locked login policy and isolated diagnostic/PAIR consoles')
+        if 'Type: regular' not in debug('stat /usr/lib/systemd/system/gpu-pair-debug-shell.service'):
+            raise ValueError('Development shell service is missing')
+        if 'ExecStart=/bin/bash --login' not in debug('cat /usr/lib/systemd/system/gpu-pair-debug-shell.service'):
+            raise ValueError('Development shell must use the fixed local root shell')
+        if 'Fast link dest: "/dev/null"' not in debug('stat /etc/systemd/system/getty@tty4.service'):
+            raise ValueError('TTY4 getty must remain disabled')
+        if 'Type: regular' not in debug('stat /etc/gpu-root/debug-shell-enabled.json'):
+            raise ValueError('Development shell opt-in marker is missing')
+    elif 'Type:' in debug('stat /usr/lib/systemd/system/gpu-pair-debug-shell.service'):
+        raise ValueError('Development shell must not be included unless explicitly enabled')
     if locked_console or manifest['version'] == '1.1.1':
         if not locked_console or inside.get('local_maintenance_console'):
             raise ValueError('Console login policy differs from release')

@@ -204,4 +204,4 @@ See [media profiles and portable management tools (Japanese)](media-profiles.md)
 
 Version 0.99.1 updates the root with the early kernel-console routing fix. Reuse a verified signing bundle only together with its exact original unsigned inputs and matching pinned sources, build definitions, kernel, and signing identity. NVIDIA embeds build timestamps, so a rebuild can differ even from identical sources. Never bypass that mismatch; if the original inputs are unavailable, the owner must sign the rebuilt modules. Build the 0.99.1 root once and reuse it for both media profiles.
 
-For student access with the shared 1.1.0 root, configure the gateway after booting the GPU nodes. [Student inference API setup (Japanese)](pair-usage/student-inference-api.md)
+To provide API access with the shared 1.1.0 root, configure the gateway after booting the GPU nodes. [PAIR Gateway configuration and operations guide (Japanese)](pair-usage/pair-gateway-admin-guide.md)

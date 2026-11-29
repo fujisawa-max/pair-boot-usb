@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare Japanese user guides and their local Markdown links for USB copies."""
+"""Prepare Japanese user guides and their local links for USB copies."""
 from pathlib import Path
 import os
 import re
@@ -11,6 +11,10 @@ ENTRY_NAMES = {
     'docs/no-gpu-test.md': 'NO-GPU-TEST.md',
     'docs/windows-fleet.md': 'WINDOWS-FLEET.md',
 }
+SAMPLE_ARCHIVES = {
+    Path('docs/pair-usage/examples/pair-agents') / name
+    for name in ('vscode-agents.zip', 'opencode-agents.zip')
+}
 LINK = re.compile(r'(?<!!)\[([^\]\n]+)\]\(([^\s)]+)\)')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 
@@ -19,9 +23,11 @@ def regular(path, root):
     # Resolve ../ links inside the repository, but never follow a source symlink.
     path = Path(path.absolute())
     path = Path(os.path.normpath(path))
-    if not path.is_relative_to(root) or path.suffix != '.md':
+    if not path.is_relative_to(root):
         raise ValueError('USB document link must name repository Markdown: ' + str(path))
     relative = path.relative_to(root)
+    if path.suffix != '.md' and relative not in SAMPLE_ARCHIVES:
+        raise ValueError('USB document link must name repository Markdown or an approved archive: ' + str(path))
     if not (relative.parts[0] == 'docs' and all(not part.startswith('.') for part in relative.parts)
             or relative.as_posix() in ('README.md', 'README.ja.md', 'THIRD-PARTY.md', 'TODO.md')):
         raise ValueError('USB document link must name a public user document: ' + str(path))
@@ -49,7 +55,11 @@ def document_plan(repository):
     sources, names, documents = {}, {}, {}
 
     def register(path):
-        source = japanese_source(path, root)
+        source = regular(path, root)
+        if source.relative_to(root) not in SAMPLE_ARCHIVES:
+            source = japanese_source(source, root)
+        if not source.is_file():
+            raise ValueError('Missing USB document: ' + str(source))
         if source not in sources:
             relative = source.relative_to(root).as_posix()
             canonical = relative.removesuffix('.ja.md') + '.md' if relative.endswith('.ja.md') else relative
@@ -85,6 +95,9 @@ def document_plan(repository):
     while pending:
         source, name = register(pending.pop(0))
         if name in documents:
+            continue
+        if source.relative_to(root) in SAMPLE_ARCHIVES:
+            documents[name] = source.read_bytes()
             continue
         lines, fence, skip_blank = [], None, False
         for line in source.read_text(encoding='utf-8').splitlines(keepends=True):
@@ -127,5 +140,7 @@ def write_documents(destination, documents):
             raise ValueError('USB document output exists or is unsafe: ' + name)
         existing.add(name.casefold())
     for name, content in documents.items():
-        with (destination / name).open('x', encoding='utf-8', newline='') as stream:
+        if isinstance(content, str):
+            content = content.encode('utf-8')
+        with (destination / name).open('xb') as stream:
             stream.write(content)

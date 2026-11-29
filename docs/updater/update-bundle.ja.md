@@ -54,7 +54,7 @@ python3 scripts/build-usb.py image --update-bundle --update-sequence 4 \
 
 元のイメージ、payload、レポート、版の識別情報、論理ファイル一覧を再検査します。`update_sequence` は配布系統内で重複しない単調増加の番号にします。版の降格と、未対応の配置・証明書・boot ABI・state形式の変更は拒否します。
 
-Updaterはリリース指紋と旧管理ファイルのパス・サイズ・SHA-256で更新元を選んだ後、更新記録を検査します。同じ指紋と管理ファイルを持つ初回書き込み媒体と更新済み媒体を併記すると候補を一意に選べません。配布対象に合わせ、初回媒体か既知の更新記録を持つ媒体のどちらか一方を指定してください。
+通常版の契約1.3では、検査済みの `--accepted-bundle` ごとに初回書き込み媒体（`built-media`）と、その束で更新した媒体（`updated-media`）の両方を登録します。以前の束で検証済みの更新元も継続して受け入れる場合は `--carry-forward-accepted-sources` を指定します。リリース指紋と旧管理ファイルが同じ場合、updater 1.99.6はGPU-LOGSに更新記録がなければ `built-media` を選び、manifestのSHA-256とsequenceが一致する記録があれば `updated-media` を選びます。不一致・破損した記録では停止します。manifestの `minimum_updater` は `1.99.6` とします。旧契約1.1の束は元の固定された契約で検査して更新元に利用します。
 
 ## 0.9.3のWindows worker保守修正版を追加する
 

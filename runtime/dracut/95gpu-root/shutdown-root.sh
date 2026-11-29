@@ -14,7 +14,7 @@ if [ -f "$gpu_state/state.json" ]; then
   if ismounted /oldroot/models; then
     umount /oldroot/models || { gpu_shutdown_fail 'models busy'; return 1; }
   fi
-  for gpu_bind in var/tmp/gpu-inference var/cache/gpu-inference etc/hostname etc/machine-id var/lib/gpu-root home/gpu persist; do
+  for gpu_bind in var/tmp/gpu-inference var/lib/systemd/linger var/cache/gpu-inference etc/hostname etc/machine-id var/lib/gpu-root home/gpu persist; do
     if ismounted "/oldroot/$gpu_bind"; then
       umount "/oldroot/$gpu_bind" || { gpu_shutdown_fail "state mount $gpu_bind busy"; return 1; }
     fi
@@ -36,7 +36,7 @@ if [ -f "$gpu_state/state.json" ]; then
   if [ -n "$gpu_hash_loop" ]; then
     case "$gpu_hash_loop" in /dev/loop[0-9]*) ;; *) gpu_shutdown_fail 'invalid verity hash loop state'; return 1 ;; esac
     if [ -e /dev/mapper/pair-root-verity ]; then
-      dmsetup remove pair-root-verity || { gpu_shutdown_fail 'verity mapping still busy'; return 1; }
+      dmsetup --noudevsync --noudevrules remove pair-root-verity || { gpu_shutdown_fail 'verity mapping still busy'; return 1; }
     fi
     python3 /usr/lib/detach-loop.py "$gpu_hash_loop" || { gpu_shutdown_fail 'verity hash loop cleanup not confirmed'; return 1; }
   fi

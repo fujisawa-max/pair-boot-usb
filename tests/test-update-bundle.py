@@ -35,6 +35,13 @@ class SourceFingerprintTests(unittest.TestCase):
                    'managed_files': list(reversed(files))}
         with self.assertRaisesRegex(ValueError, 'source-2 and updated-1'):
             P['require_distinct_sources']([initial, updated])
+        P['require_distinct_sources']([initial, updated], match_receipts=True)
+        with self.assertRaisesRegex(ValueError, 'updated-1 and duplicate'):
+            P['require_distinct_sources'](
+                [initial, updated, {**updated, 'id': 'duplicate'}], match_receipts=True)
+        with self.assertRaisesRegex(ValueError, 'source-2 and duplicate'):
+            P['require_distinct_sources'](
+                [initial, {**initial, 'id': 'duplicate'}], match_receipts=True)
         variant = {**initial, 'id': 'maintenance', 'managed_files': [
             {**files[0], 'sha256': 'd' * 64}, files[1]]}
         P['require_distinct_sources']([updated, variant])
@@ -83,6 +90,20 @@ def fat(path, bad=None):
 
 
 class UpdateBundleTests(unittest.TestCase):
+    def test_receipt_aware_bundle_stops_before_output_when_contract_cannot_pin_updater(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'bundle'
+            schema = Path(directory) / 'schemas/production-v1/manifest.schema.json'
+            schema.parent.mkdir(parents=True)
+            schema.write_text(json.dumps({'properties': {'minimum_updater': {'const': '1.0.0'}}}))
+            args = SimpleNamespace(output=output, profile='standard',
+                                   accepted_bundle=[Path(directory) / 'old-manifest.json'],
+                                   source_root=ROOT, repository=ROOT, update_sequence=14)
+            with patch.dict(P['produce'].__globals__, contract=lambda profile: (None, Path(directory), None, None)):
+                with self.assertRaisesRegex(ValueError, 'requires 1.99.6'):
+                    P['produce'](args)
+            self.assertFalse(output.exists())
+
     def maintenance_fixture(self):
         module,root,_,_=P['contract']()
         pin=P['read_json'](ROOT/'inputs/updater-worker-merge-fix.json')
@@ -160,7 +181,7 @@ class UpdateBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target=Path(directory);shutil.copytree(ROOT/'inputs/updater-contract',target/'inputs/updater-contract')
             shutil.copy2(ROOT/'inputs/updater-contract-input.json',target/'inputs/updater-contract-input.json')
-            schema=target/'inputs/updater-contract/v1/schemas/production-v1/manifest.schema.json'
+            schema=target/'inputs/updater-contract/v3/schemas/production-v1/manifest.schema.json'
             schema.write_bytes(schema.read_bytes()+b' ')
             with patch.dict(P['contract'].__globals__,ROOT=target),self.assertRaisesRegex(ValueError,'SHA mismatch'):
                 P['contract']()

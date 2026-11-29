@@ -55,7 +55,7 @@ class PairConsoleTests(unittest.TestCase):
     def test_pair_failure_returns_to_choices(self):
         events, text = self.session('1\n2\n', launch_status=17)
         self.assertEqual(events, ['pair', 'reboot', 'wait'])
-        self.assertIn('status=17', text)
+        self.assertIn('PAIR exited (status=17).\n\n1. Restart PAIR', text)
 
     def test_missing_pair_or_systemctl_is_reported(self):
         def missing(*args):

@@ -224,6 +224,14 @@ function T([string]$Key) {
     return [string]$translated.Value
 }
 $definitions = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'operations.json') -Raw -Encoding UTF8 | ConvertFrom-Json).windows
+$isManager = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'manager-config.json') -PathType Leaf
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'windows-gateway-credentials.ps1') -PathType Leaf) {
+    . (Join-Path $PSScriptRoot 'windows-gateway-credentials.ps1')
+    $definitions += [pscustomobject]@{
+        id='GatewayCredentials'; category='pc-info'; label='windows.GatewayCredentials'
+        description='windows.GatewayCredentials.description'; fields=@()
+    }
+}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -241,8 +249,11 @@ $main = [Windows.Forms.TableLayoutPanel]::new(); $main.Dock='Fill'; $main.Column
 [void]$main.RowStyles.Add([Windows.Forms.RowStyle]::new('Absolute',32))
 $main.Padding=[Windows.Forms.Padding]::new(12); $form.Controls.Add($main)
 $tabs=[Windows.Forms.TabControl]::new(); $tabs.Dock='Fill'
-foreach ($category in @('pc-info','registry','diagnostics')) { $tab=[Windows.Forms.TabPage]::new();$tab.Text=T $category;$tab.Tag=$category;[void]$tabs.TabPages.Add($tab) }
-$tabs.SelectedIndex=1
+foreach ($category in @('pc-info','registry')) { $tab=[Windows.Forms.TabPage]::new();$tab.Text=T $category;$tab.Tag=$category;[void]$tabs.TabPages.Add($tab) }
+$tabs.SelectedIndex = if ($isManager) {1} else {0}
+$diagnosticsTab = [Windows.Forms.TabPage]::new()
+$diagnosticsTab.Text = T 'diagnostics'
+$diagnosticsTab.Tag = 'diagnostics'
 $header=[Windows.Forms.TableLayoutPanel]::new();$header.Dock='Fill';$header.ColumnCount=2;$header.RowCount=1
 [void]$header.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Percent',100))
 [void]$header.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Absolute',300))
@@ -292,7 +303,24 @@ $grid=[Windows.Forms.DataGridView]::new();$grid.Dock='Fill';$grid.ReadOnly=$true
 $detail=[Windows.Forms.Button]::new();$detail.Text=T 'details';$detail.AutoSize=$true;$buttons.Controls.Add($detail);$detail.Visible=$false
 $script:LastDiagnostics=''
 $diagnosticsButton=[Windows.Forms.Button]::new();$diagnosticsButton.Text=T 'copy_diagnostics';$diagnosticsButton.AutoSize=$true;$diagnosticsButton.Enabled=$false;$buttons.Controls.Add($diagnosticsButton)
+$diagnosticsButton.Visible = $false
+$showDebug = [Windows.Forms.CheckBox]::new()
+$showDebug.Text = T 'show_debug'
+$showDebug.AutoSize = $true
+$buttons.Controls.Add($showDebug)
 $footer=[Windows.Forms.Label]::new();$footer.Text=T 'copy_details';$footer.Dock='Fill';$main.Controls.Add($footer,0,6)
+$footer.Visible = $false
+$showDebug.Add_CheckedChanged({
+    if ($showDebug.Checked) {
+        $diagnosticsTab.Text = T 'diagnostics'
+        [void]$tabs.TabPages.Add($diagnosticsTab)
+    } else {
+        if ($tabs.SelectedTab -eq $diagnosticsTab) { $tabs.SelectedIndex = 0 }
+        $tabs.TabPages.Remove($diagnosticsTab)
+    }
+    $diagnosticsButton.Visible = $showDebug.Checked
+    $footer.Visible = $showDebug.Checked
+})
 function Update-UiLanguage {
     if (-not $languageSelector.SelectedItem) {return}
     $choice=$languageSelector.SelectedItem.Code
@@ -305,7 +333,7 @@ function Update-UiLanguage {
         foreach($button in @($fileButton,$outputButton)){$button.Text=T 'browse'}
         $run.Text=T 'run';$help.Text=T 'help';$detail.Text=T 'details';$footer.Text=T 'copy_details'
         $loadButton.Text=T 'load_hosts';$candidateButton.Text=T 'name_candidate'
-        $usbStorage.Text=T 'usb_storage_checkbox';$diagnosticsButton.Text=T 'copy_diagnostics'
+        $showDebug.Text=T 'show_debug';$usbStorage.Text=T 'usb_storage_checkbox';$diagnosticsButton.Text=T 'copy_diagnostics'
         $drive.Items[0]=[pscustomobject]@{Text=(T 'all_volumes');Volume=''}
         $selected=$actions.SelectedIndex
         for($i=0;$i -lt $actions.Items.Count;$i++) {
@@ -475,7 +503,13 @@ $outputButton.Add_Click({
 $run.Add_Click({
     $script:LastDiagnostics='';$diagnosticsButton.Enabled=$false
     try {
-        $id=[string]$script:Current.id;$needed=@($script:Current.fields)
+        $id=[string]$script:Current.id
+        if ($id -eq 'GatewayCredentials') {
+            $created = Show-GatewayCredentialDialog $form $script:UiLanguage
+            if ($created) { Show-Message $created (T 'result') }
+            return
+        }
+        $needed=@($script:Current.fields)
         $selectedDrive=if ($needed -contains 'drive' -and $drive.SelectedItem) {$drive.SelectedItem.Volume} else {''}
         $selectedUsb=if ($needed -contains 'usb' -and $usb.SelectedItem) {$usb.SelectedItem.Volume} else {''}
         $targetFolder=if ($needed -contains 'folder') {$folder.Text} else {''}

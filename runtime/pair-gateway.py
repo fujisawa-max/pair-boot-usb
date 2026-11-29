@@ -18,6 +18,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -198,21 +199,39 @@ def write_file(name, data, group=False):
         stream.write(data if isinstance(data, bytes) else data.encode())
 
 
-def setup_credentials(hostname):
-    metadata = credential_metadata(read_file(CREDENTIALS, 'token.json', private=True))
+def read_credential(name, source=CREDENTIALS):
+    try:
+        return read_file(source, name, private=True)
+    except FileNotFoundError:
+        raise RuntimeError(f'Missing gateway credential: {name}') from None
+
+
+def setup_credentials(hostname, directory=None, *, source=CREDENTIALS):
+    metadata = credential_metadata(read_credential('token.json', source))
     for name in ('fullchain.pem', 'key.pem', 'ca.pem'):
-        write_file(name, read_file(CREDENTIALS, name, private=True), group=name != 'ca.pem')
+        content = read_credential(name, source)
+        if directory is None:
+            write_file(name, content, group=name != 'ca.pem')
+        else:
+            fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(content)
+    directory = RUN if directory is None else directory
+    verify_tls_files(hostname, directory)
+    return metadata
+
+
+def verify_tls_files(hostname, directory):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(RUN / 'fullchain.pem', RUN / 'key.pem', password=lambda: '')
-    san = command('/usr/bin/openssl', 'x509', '-in', str(RUN / 'fullchain.pem'), '-noout',
+    context.load_cert_chain(directory / 'fullchain.pem', directory / 'key.pem', password=lambda: '')
+    san = command('/usr/bin/openssl', 'x509', '-in', str(directory / 'fullchain.pem'), '-noout',
                   '-ext', 'subjectAltName')
     names = san.partition(b'\n')[2].split(b',')
     if b'DNS:' + hostname.encode('ascii') not in [name.strip() for name in names]:
         raise ValueError('TLS certificate requires the configured DNS SAN')
     command('/usr/bin/openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', hostname,
-            '-CAfile', str(RUN / 'ca.pem'), '-no-CApath', '-no-CAstore', '-untrusted',
-            str(RUN / 'fullchain.pem'), str(RUN / 'fullchain.pem'))
-    return metadata
+            '-CAfile', str(directory / 'ca.pem'), '-no-CApath', '-no-CAstore', '-untrusted',
+            str(directory / 'fullchain.pem'), str(directory / 'fullchain.pem'))
 
 
 def caddy_config(hostname):
@@ -393,7 +412,7 @@ def cleanup():
         (RUN / 'nft-installed').unlink()
 
 
-def serve():
+def configured_gateway():
     boot = parse((BOOT / 'state.json').read_bytes())
     if boot.get('mode') not in ('Normal', 'Unlock'):
         return
@@ -411,7 +430,14 @@ def serve():
     cfg = settings(raw)
     if not cfg['enabled']:
         return
+    return storage, cfg
 
+
+def serve():
+    configured = configured_gateway()
+    if configured is None:
+        return
+    storage, cfg = configured
     stopped = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     requested = node_interface(read_file(storage, 'pair-gateway-node.json', optional=True))
@@ -475,6 +501,16 @@ def main():
             cleanup()
         elif action == 'serve':
             serve()
+        elif action == 'credential-preflight':
+            if os.geteuid() != 0:
+                raise RuntimeError('Credential preflight requires root')
+            configured = configured_gateway()
+            if configured is None:
+                raise RuntimeError('No enabled gateway configuration for this boot')
+            _, cfg = configured
+            with tempfile.TemporaryDirectory(prefix='pair-credential-check-', dir='/run') as directory:
+                setup_credentials(cfg['dns_name'], Path(directory))
+            print('Gateway credential preflight passed.')
         else:
             raise ValueError('Unknown gateway action')
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, HTTPException,

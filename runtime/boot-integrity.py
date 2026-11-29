@@ -38,6 +38,26 @@ def bounded(path):
     return data
 
 
+def boot_observation(verity_mounted, efivars=Path('/sys/firmware/efi/efivars'),
+                     tpm_device=Path('/dev/tpmrm0')):
+    """Report boot observations for diagnostics, never as authorization."""
+    def firmware_flag(name):
+        path = efivars / (name + '-8be4df61-93ca-11d2-aa0d-00e098032b8c')
+        try:
+            with path.open('rb') as stream:
+                value = stream.read(6)
+        except OSError:
+            return None
+        return bool(value[4]) if len(value) == 5 and value[4] in (0, 1) else None
+
+    return {
+        'secure_boot': firmware_flag('SecureBoot'),
+        'setup_mode': firmware_flag('SetupMode'),
+        'dm_verity_root': verity_mounted,
+        'tpm_resource_manager_present': tpm_device.is_char_device(),
+    }
+
+
 def verify_installed_root(image, metadata, progress=None):
     """Check the selected on-disk root against authenticated MASTER metadata."""
     with open_file(image) as stream:
@@ -129,7 +149,7 @@ def verity_table(parameters, data_loop, hash_loop):
     return f'0 {blocks * 8} verity 1 {data_loop} {hash_loop} 4096 4096 {blocks} 1 sha256 {root_hash} {salt}'
 
 
-def verify_master(tree, signer=SIGNER, *, verity_copy=None, verity_result=None):
+def verify_master(tree, signer=SIGNER, *, verity_copy=None, verity_result=None, profile_result=None):
     """Return authenticated master metadata bytes, or None on an unenrolled build."""
     tree = Path(tree)
     if not signer.exists() and not signer.is_symlink():
@@ -170,6 +190,8 @@ def verify_master(tree, signer=SIGNER, *, verity_copy=None, verity_result=None):
     verity = verity_parameters(tree, authorized, authorized['gpu-linux/root.img'], verity_copy)
     if verity_result is not None and verity is not None:
         verity_result.append(verity)
+    if profile_result is not None:
+        profile_result.append(value['profile'])
     # gpu-root checks actual root/state bytes against this authenticated
     # metadata before opening the NTFS backing volume for write access.
     return master

@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "directory": "inputs/updater-contract/v1",
+  "directory": "inputs/updater-contract/v3",
   "contract_version": 1,
-  "contract_revision": 1,
-  "contents_sha256": "321ed856b210319183a90a858f735aadcd830ff4c10e64324b7dd56d1d83f1c9",
-  "contract_lock_sha256": "49979cafed425960a0c3c53e90cc2799de6453076c82eda1574c781f890db179",
-  "source": "Unmodified pair-boot-usb-updater production contract 1.1, received from its maintainer"
+  "contract_revision": 3,
+  "contents_sha256": "216e5198f17ad23503a8f087af9b87b88cb8e142548a26810669ce8e1009144f",
+  "contract_lock_sha256": "62cd3c41830dd98a3fe0a94051d512e32841ecb1cc757b3cc4fe71daaaa8946e",
+  "source": "Pinned standard contract revision 1.3 for updater 1.99.6 receipt-aware source selection"
 }

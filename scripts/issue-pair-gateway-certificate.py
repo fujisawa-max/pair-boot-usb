@@ -152,6 +152,7 @@ def main():
     issuing.add_argument('--days', type=int, default=30)
     checking.add_argument('--certificate', type=Path, required=True)
     checking.add_argument('--node-key', type=Path, help='also check the local node private key')
+    checking.add_argument('--output', type=Path, help='save the verified public certificates in a fresh directory')
     args = parser.parse_args()
     if len(args.dns_name) > 253 or not DNS.fullmatch(args.dns_name):
         raise ValueError('Specify the approved lowercase gateway DNS name')
@@ -159,6 +160,8 @@ def main():
         prepare_request(args)
         print('Generated a private node key and public node.csr.pem. Transfer only the CSR.')
         return
+    if args.action == 'verify' and args.output is not None and args.node_key is None:
+        raise ValueError('--output requires --node-key to verify the enrollment')
     request = public_pem(args.csr, b'CERTIFICATE REQUEST')
     authority = public_pem(args.ca_cert, b'CERTIFICATE')
     with tempfile.TemporaryDirectory(prefix='pair-gateway-public-') as temp:
@@ -175,6 +178,14 @@ def main():
             check_certificate(csr, ca, certificate, args.dns_name, node_key)
             if node_key is not None:
                 print('Verified the local node key matches the server certificate.')
+            if args.output is not None:
+                destination = new_destination(args.output)
+                destination.mkdir(mode=0o700)
+                for name, data in (('fullchain.pem', certificate.read_bytes()), ('ca.pem', authority)):
+                    fd = os.open(destination / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(data)
+                print('Saved verified public certificates.')
     print('Verified node certificate, approved DNS SAN, and CSR public key.')
 
 

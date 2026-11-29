@@ -136,7 +136,7 @@ class WindowsBootStateTests(unittest.TestCase):
                     api.boot({'gpu_root.allow_ntfs_write': '1', 'gpu_root.shared_registry': '1',
                               'gpu_root.no_gpu_test': '1'})
                 authorization.assert_called_once_with(
-                    runtime / 'usb', verity_copy=runtime / 'root.verity', verity_result=[])
+                    runtime / 'usb', verity_copy=runtime / 'root.verity', verity_result=[], profile_result=[])
                 if kind == 'bad-signature':
                     self.assertFalse(any('/dev/fixture-root' in args for args in calls))
                 writes.assert_not_called()
