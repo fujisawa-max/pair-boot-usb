@@ -31,6 +31,8 @@ __pycache__/
 *.ko
 *.efi
 *.zip
+!/docs/pair-usage/examples/pair-agents/vscode-agents.zip
+!/docs/pair-usage/examples/pair-agents/opencode-agents.zip
 *.tar
 *.tar.*
 *.deb
