@@ -140,7 +140,9 @@ def main():
     if Path('/etc/gpu-root/unattended-trial').is_file():
         boot = json.loads((state / 'state.json').read_text())
         observations = boot.get('boot_observation', {})
-        if (boot.get('mode') == 'Normal' and boot.get('verified_root_sha256')
+        mode = boot.get('mode')
+        eligible = mode == 'Normal' or (mode == 'Unlock' and boot.get('uki_root_bound') is True)
+        if (eligible and boot.get('verified_root_sha256')
                 and observations.get('secure_boot') is True
                 and observations.get('setup_mode') is False
                 and Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()):

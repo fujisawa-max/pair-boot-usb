@@ -92,7 +92,7 @@ function New-WindowsGatewayCredentials {
             }
         } else {
             Invoke-GatewayOpenSsl $OpenSsl $stage @('genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-aes-256-cbc','-pass','stdin','-out','ca-signing.key.pem') $Password
-            Invoke-GatewayOpenSsl $OpenSsl $stage @('req','-new','-x509','-sha256','-days','365','-key','ca-signing.key.pem','-passin','stdin','-out','ca.pem','-subj','/CN=PAIR-Gateway-CA','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign,cRLSign') $Password
+            Invoke-GatewayOpenSsl $OpenSsl $stage @('req','-new','-x509','-sha256','-days','365','-key','ca-signing.key.pem','-passin','stdin','-out','ca.pem','-subj','/CN=PAIR-Gateway-CA','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash') $Password
             $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
             $sha = [Security.Cryptography.SHA256]::Create()
             try {
@@ -129,14 +129,15 @@ function New-WindowsGatewayCredentials {
         Invoke-GatewayOpenSsl $OpenSsl $stage @('x509','-in','ca.pem','-noout','-checkend',([string]($Days * 86400 + 60)))
         [IO.File]::WriteAllLines((Join-Path $stage 'tls.cnf'), [string[]]@(
             'basicConstraints=critical,CA:FALSE', 'keyUsage=critical,digitalSignature,keyEncipherment',
-            'extendedKeyUsage=serverAuth', "subjectAltName=DNS:$DnsName"), $utf8)
+            'extendedKeyUsage=serverAuth', 'subjectKeyIdentifier=hash',
+            'authorityKeyIdentifier=keyid:always', "subjectAltName=DNS:$DnsName"), $utf8)
         foreach ($name in $Nodes) {
             if ($name -notmatch '\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z') { throw 'Invalid node name.' }
             $node = "nodes/$name"
             [void][IO.Directory]::CreateDirectory((Join-Path $stage $node))
             Invoke-GatewayOpenSsl $OpenSsl $stage @('req','-new','-newkey','rsa:2048','-noenc','-sha256','-subj',"/CN=$DnsName",'-keyout',"$node/key.pem",'-out','node.csr')
             Invoke-GatewayOpenSsl $OpenSsl $stage @('x509','-req','-in','node.csr','-CA','ca.pem','-CAkey','ca-signing.key.pem','-passin','stdin','-set_serial',('0x01'+[Guid]::NewGuid().ToString('N')),'-sha256','-days',"$Days",'-extfile','tls.cnf','-out',"$node/fullchain.pem") $Password
-            Invoke-GatewayOpenSsl $OpenSsl $stage @('verify','-CAfile','ca.pem','-purpose','sslserver','-verify_hostname',$DnsName,"$node/fullchain.pem")
+            Invoke-GatewayOpenSsl $OpenSsl $stage @('verify','-x509_strict','-CAfile','ca.pem','-no-CApath','-no-CAstore','-purpose','sslserver','-verify_hostname',$DnsName,"$node/fullchain.pem")
             foreach ($file in 'ca.pem','token.json') { [IO.File]::Copy((Join-Path $stage $file), (Join-Path $stage "$node/$file")) }
         }
         foreach ($file in 'node.csr','tls.cnf') { [IO.File]::Delete((Join-Path $stage $file)) }

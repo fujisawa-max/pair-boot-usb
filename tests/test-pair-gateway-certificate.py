@@ -8,10 +8,47 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/issue-pair-gateway-certificate.py'
+CHECK = ROOT / 'scripts/check-pair-gateway-bundle.py'
 
 
 @unittest.skipUnless(shutil.which('openssl'), 'OpenSSL is needed for the synthetic certificate fixture')
 class GatewayCertificateTests(unittest.TestCase):
+    def test_bundle_check_rejects_certificate_without_authority_key_identifier(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            output = directory / 'credentials'
+            hostname = 'pair-lab.example'
+            passphrase = 'synthetic-passphrase'
+            generated = subprocess.run(
+                ['bash', str(ROOT / 'scripts/make-pair-test-credentials.sh'),
+                 '--passphrase-stdin', str(output), hostname, 'node-a'],
+                input=passphrase + '\n', capture_output=True, text=True, timeout=45)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            node = output / 'nodes/node-a'
+            ca = node / 'ca.pem'
+            leaf = node / 'fullchain.pem'
+            check = [sys.executable, str(CHECK), '--directory', str(node),
+                     '--dns-name', hostname, '--trusted-ca', str(ca)]
+            accepted = subprocess.run(check, capture_output=True, text=True, timeout=15)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+            extensions = directory / 'without-aki.cnf'
+            extensions.write_text(
+                'basicConstraints=critical,CA:FALSE\n'
+                'keyUsage=critical,digitalSignature\n'
+                'extendedKeyUsage=serverAuth\n'
+                'authorityKeyIdentifier=none\n'
+                f'subjectAltName=DNS:{hostname}\n', encoding='ascii')
+            self.run_ssl('x509', '-req', '-in', output / 'node-a.csr.pem',
+                         '-CA', ca, '-CAkey', output / 'ca-signing.key.pem',
+                         '-passin', 'pass:' + passphrase, '-set_serial', '2',
+                         '-days', '1', '-extfile', extensions, '-out', leaf)
+            self.run_ssl('verify', '-CAfile', ca, '-purpose', 'sslserver',
+                         '-verify_hostname', hostname, leaf)
+            rejected = subprocess.run(check, capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('Gateway bundle check failed', rejected.stderr)
+
     def test_issue_checks_csr_ca_hostname_and_safe_output(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

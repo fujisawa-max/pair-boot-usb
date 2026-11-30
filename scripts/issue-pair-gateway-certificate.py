@@ -46,7 +46,7 @@ def openssl(*args, interactive=False):
 
 
 def check_certificate(csr, ca, certificate, hostname, node_key=None):
-    openssl('verify', '-CAfile', ca, '-no-CApath', '-no-CAstore',
+    openssl('verify', '-x509_strict', '-CAfile', ca, '-no-CApath', '-no-CAstore',
             '-check_ss_sig', '-purpose', 'sslserver', '-verify_hostname', hostname, certificate)
     san = openssl('x509', '-in', certificate, '-noout', '-ext', 'subjectAltName')
     names = san.partition(b'\n')[2].strip()
@@ -119,7 +119,7 @@ def issue(args, work, csr, ca):
         'keyUsage=critical,digitalSignature\n'
         'extendedKeyUsage=serverAuth\n'
         'subjectKeyIdentifier=hash\n'
-        'authorityKeyIdentifier=keyid,issuer\n'
+        'authorityKeyIdentifier=keyid:always\n'
         f'subjectAltName=DNS:{args.dns_name}\n', encoding='ascii')
     certificate = work / 'fullchain.pem'
     openssl('x509', '-req', '-in', csr, '-CA', ca, '-CAkey', key,

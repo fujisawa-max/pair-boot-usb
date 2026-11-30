@@ -118,9 +118,9 @@ def manifest(tree, version, profile):
     if fedora_entry != (profile == 'standard'):
         raise ValueError('Boot menu does not match media profile')
     files = {name: record(tree / name) for name in FILES}
-    uki = 'boot/pair-normal.efi'
-    if os.path.lexists(tree / uki):
-        files[uki] = record(tree / uki)
+    for uki in ('boot/pair-normal.efi', 'boot/pair-unlock.efi'):
+        if os.path.lexists(tree / uki):
+            files[uki] = record(tree / uki)
     root = files['gpu-linux/root.img']
     if (files['gpu-linux/master.json']['sha256'] != hashlib.sha256(master_data).hexdigest()
             or any(files[name]['sha256'] != hashlib.sha256(menus[0]).hexdigest() for name in MENUS)):

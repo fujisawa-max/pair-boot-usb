@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enroll or restore a gateway bundle for the current measured Normal boot."""
+"""Enroll or restore a gateway bundle for the current measured boot."""
 import argparse
 import base64
 import json
@@ -74,11 +74,14 @@ def main():
         boot = json.loads((STATE / 'state.json').read_text())
         observation = boot['boot_observation']
         digest = boot.get('verified_root_sha256', '')
-        if (configured is None or os.geteuid() != 0 or boot.get('mode') != 'Normal'
+        mode = boot.get('mode')
+        eligible = mode == 'Normal' or (args.action == 'restore' and mode == 'Unlock'
+                                        and boot.get('uki_root_bound') is True)
+        if (configured is None or os.geteuid() != 0 or not eligible
                 or observation.get('secure_boot') is not True or observation.get('setup_mode') is not False
                 or not re.fullmatch('[0-9a-f]{64}', digest) or not DEVICE.is_char_device()
                 or not Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()):
-            raise ValueError('Enabled gateway on a verified Normal UKI with TPM is required')
+            raise ValueError('Enabled gateway on a verified UKI with TPM is required')
         storage, cfg = configured
         binding = {'root_sha256': digest, 'gateway': cfg}
         with tempfile.TemporaryDirectory(prefix='pair-tpm-', dir='/run') as scratch:

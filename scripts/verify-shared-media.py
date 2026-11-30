@@ -141,8 +141,9 @@ def main():
         if 'Fedora Live' in (tree / 'boot/grub/grub.cfg').read_text():
             raise ValueError('Loan menu includes Fedora')
     master_files = ['/gpu-linux/root.img', '/boot/initramfs.img', '/boot/grub/grub.cfg']
-    if (tree / 'boot/pair-normal.efi').is_file():
-        master_files.append('/boot/pair-normal.efi')
+    for uki in ('pair-normal.efi', 'pair-unlock.efi'):
+        if (tree / 'boot' / uki).is_file():
+            master_files.append('/boot/' + uki)
     if (tree / 'gpu-linux/state.img').is_file():
         master_files.append('/gpu-linux/state.img')
     for path in master_files:

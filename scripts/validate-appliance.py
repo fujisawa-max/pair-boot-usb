@@ -332,6 +332,7 @@ def main():
     if not any("_ctypes" in path and path.endswith(".so") for path in entries):
         raise ValueError("Python ctypes extension missing")
     menu_text = (tree / "boot/grub/grub.cfg").read_text()
+    signed_uki_loan = 'menuentry "PAIR Unlock / signed UKI"' in menu_text
     kernel_lines = [line.strip() for line in menu_text.splitlines()
                     if line.strip().startswith("linux ")]
     if args.diagnostic:
@@ -357,6 +358,13 @@ def main():
         offset, size = entries["usr/lib/gpu-diagnostic.py"]
         if data[offset:offset+size] != (Path(__file__).resolve().parents[1] / "runtime/gpu-diagnostic.py").read_bytes():
             raise ValueError("Diagnostic collector differs from reviewed source")
+    elif signed_uki_loan:
+        generate = runpy.run_path(str(Path(__file__).with_name('generate-boot-menu.py')))['generate']
+        if menu_text != generate(manifest['usb_data_uuid'], [], shared_registry=True, signed_uki_loan=True):
+            raise ValueError('Unexpected signed UKI loan menu')
+        for name in ('pair-normal.efi', 'pair-unlock.efi'):
+            if not (tree / 'boot' / name).is_file():
+                raise ValueError('Missing signed UKI: ' + name)
     else:
         if "set default=1\n" not in menu_text or menu_text.index('menuentry "Normal / baseline"') > menu_text.index('menuentry "gpu-unlock enabled / RTX 20/40 experimental"'):
             raise ValueError("gpu-unlock menu entry is not the default")
@@ -538,9 +546,10 @@ def main():
               "image": inside, "initramfs_entries": len(entries), "required_entries_checked": required,
               "pilot_components_checked": pilot_checked, "pair_runtime_checked": pair_runtime_checked,
               "master_identity_empty": True, "shared_ssh_keys_absent": True,
-              "boot_entries_only_targets_differ": not args.diagnostic and not manifest.get('shared_registry'),
-              "normal_unlock_only_targets_differ": not args.diagnostic,
-              "explicit_no_gpu_test_entry": not args.diagnostic and bool(manifest.get('shared_registry')),
+              "boot_entries_only_targets_differ": not args.diagnostic and not signed_uki_loan and not manifest.get('shared_registry'),
+              "normal_unlock_only_targets_differ": not args.diagnostic and not signed_uki_loan,
+              "explicit_no_gpu_test_entry": not args.diagnostic and not signed_uki_loan and bool(manifest.get('shared_registry')),
+              "signed_uki_loan_menu": signed_uki_loan,
               "read_only_diagnostic": args.diagnostic,
               "uefi_pe_present": True,
               "native_boot_tested": False, "ntfs_mount_and_shutdown_tested": False,

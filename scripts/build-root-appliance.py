@@ -100,8 +100,8 @@ def main():
         parser.error("diagnostic and local-console are separate boot modes")
     if args.debug_console and not args.local_console:
         parser.error("debug-console requires local-console")
-    if args.tpm_probe_packages and not args.debug_console:
-        parser.error("tpm-probe-packages requires debug-console")
+    if args.tpm_probe_packages and not (args.debug_console or args.unattended_trial):
+        parser.error("tpm-probe-packages requires debug-console or unattended-trial")
     if args.unattended_trial and not (args.tpm_probe_packages and args.boot_integrity_signer):
         parser.error("unattended-trial requires TPM packages and a boot integrity signer")
     output = args.output.resolve()

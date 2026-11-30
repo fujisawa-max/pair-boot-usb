@@ -82,6 +82,17 @@ def check_boot_mode(config, profile):
     return test
 
 
+def uki_unlock_requested(config):
+    if 'gpu_root.uki_unlock' not in config:
+        return False
+    if (config['gpu_root.uki_unlock'] != '1' or
+            not config.get('gpu_root.uki_root_sha256') or
+            config.get('gpu_root.shared_registry') != '1' or
+            'gpu_root.no_gpu_test' in config or 'gpu_unlock.targets' in config):
+        raise SafetyError('Signed Unlock requires a root-bound UKI and shared registration')
+    return True
+
+
 def run(*args, **kwargs):
     return subprocess.run(list(args), check=True, text=True, capture_output=True, **kwargs).stdout.strip()
 
@@ -565,9 +576,10 @@ def boot(config):
     if not Path("/etc/initrd-release").exists() or config.get("gpu_root.allow_ntfs_write") != "1":
         raise SafetyError("Only dedicated initramfs with explicit gpu_root.allow_ntfs_write=1 may run")
     test = config.get('gpu_root.no_gpu_test') == '1'
+    uki_unlock = uki_unlock_requested(config)
     if test:
         require_no_nvidia()
-    else:
+    elif not uki_unlock:
         require_gpu_unlock_loaded()
     usb = device(config.get("gpu_root.usb_uuid", ""))
     state = Path("/run/gpu-root")
@@ -640,14 +652,25 @@ def boot(config):
             raise SafetyError("NTFS is already mounted; refusing reuse")
         selected = [word.split("=", 1)[1] for word in Path("/proc/cmdline").read_text().split()
                     if word.startswith("gpu_unlock.targets=")]
-        if manifest.get('automatic_root_recovery') is True and not test:
+        if uki_unlock:
+            observation = integrity['boot_observation'](False)
+            if (observation['secure_boot'] is not True or observation['setup_mode'] is not False
+                    or not any(Path('/sys/firmware/efi/efivars').glob('StubInfo-*'))):
+                raise SafetyError('Signed Unlock requires a Secure Boot UKI')
+        if (uki_unlock or manifest.get('automatic_root_recovery') is True) and not test:
             policy = runpy.run_path('/usr/lib/fleet-registry.py')
             gpu = Path('/sys/bus/pci/devices') / profile['gpu_bdf']
             actual = (gpu / 'vendor').read_text().strip().removeprefix('0x') + ':' + (gpu / 'device').read_text().strip().removeprefix('0x')
             if actual.lower() != profile['gpu_pci_id']:
                 raise SafetyError('Registered GPU PCI identity changed; review from Fedora')
-            if selected and profile['gpu_pci_id'] not in policy['GPU_UNLOCK_IDS']:
+            if (selected or uki_unlock) and profile['gpu_pci_id'] not in policy['GPU_UNLOCK_IDS']:
                 raise SafetyError('GPU supports Normal mode only in this release; reboot and select Normal')
+            if uki_unlock:
+                if (gpu / 'driver').is_symlink() or Path('/sys/module/gpu_unlock').exists():
+                    raise SafetyError('GPU already has an early driver; signed Unlock cannot proceed')
+                run('modprobe', 'gpu_unlock', 'targets=' + profile['gpu_bdf'])
+                require_gpu_unlock_loaded()
+                selected = [profile['gpu_bdf']]
         if selected and (len(selected) != 1 or selected[0].lower() != profile.get("gpu_bdf", "").lower()):
             raise SafetyError("Unlock target must match the explicit GPU BDF in this host inventory")
         master = usb_mount / "gpu-linux/root.img"

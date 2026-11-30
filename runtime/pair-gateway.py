@@ -136,6 +136,10 @@ def node_interface(data):
     return value['interface']
 
 
+class InterfaceNotReady(ValueError):
+    pass
+
+
 def select_interface(vip, links, wired, requested):
     eligible = []
     for link in links:
@@ -151,6 +155,8 @@ def select_interface(vip, links, wired, requested):
                and ipaddress.IPv4Address(row['local']) in vip.network for row in addresses):
             eligible.append(name)
     candidates = [name for name in eligible if requested is None or name == requested]
+    if not candidates:
+        raise InterfaceNotReady('Cannot select one eligible wired interface')
     if len(candidates) != 1:
         raise ValueError('Cannot select one eligible wired interface')
     return candidates[0]
@@ -160,6 +166,21 @@ def is_wired(name):
     device = Path('/sys/class/net') / name
     return (device / 'device').exists() and not any(
         (device / entry).exists() for entry in ('wireless', 'phy80211'))
+
+
+def wait_for_interface(vip, requested, stopped, timeout=30):
+    deadline = time.monotonic() + timeout
+    while not stopped.is_set():
+        # IPv4-only iproute2 output omits link_type unless details are requested.
+        links = parse(command('/usr/sbin/ip', '-j', '-4', '-details', 'address', 'show'))
+        try:
+            return select_interface(vip, links, is_wired, requested)
+        except InterfaceNotReady:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError('No eligible wired IPv4 interface after waiting for network')
+            stopped.wait(min(1, remaining))
+    return None
 
 
 def credential_metadata(data):
@@ -229,7 +250,8 @@ def verify_tls_files(hostname, directory):
     names = san.partition(b'\n')[2].split(b',')
     if b'DNS:' + hostname.encode('ascii') not in [name.strip() for name in names]:
         raise ValueError('TLS certificate requires the configured DNS SAN')
-    command('/usr/bin/openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', hostname,
+    # Match the strict chain checks in the Python 3.13 readiness probe.
+    command('/usr/bin/openssl', 'verify', '-x509_strict', '-purpose', 'sslserver', '-verify_hostname', hostname,
             '-CAfile', str(directory / 'ca.pem'), '-no-CApath', '-no-CAstore', '-untrusted',
             str(directory / 'fullchain.pem'), str(directory / 'fullchain.pem'))
 
@@ -441,10 +463,9 @@ def serve():
     stopped = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     requested = node_interface(read_file(storage, 'pair-gateway-node.json', optional=True))
-    # IPv4-only iproute2 output omits link_type unless details are requested.
-    interface = select_interface(ipaddress.IPv4Interface(cfg['virtual_ipv4']),
-                                 parse(command('/usr/sbin/ip', '-j', '-4', '-details', 'address', 'show')),
-                                 is_wired, requested)
+    interface = wait_for_interface(ipaddress.IPv4Interface(cfg['virtual_ipv4']), requested, stopped)
+    if interface is None or stopped.is_set():
+        return
     os.chown(RUN, 0, GATEWAY_GID)
     metadata = setup_credentials(cfg['dns_name'])
     write_file('health.json', json.dumps({
