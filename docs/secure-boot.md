@@ -134,23 +134,6 @@ python3 -c 'import json; print(json.load(open("/run/gpu-root/state.json"))["boot
 
 1.1.8の成果物から作った試作品は約198 MiBです。現行の64 MiB ESPに収まらないため、配布への組み込みでは格納場所とshim／GRUB経由での読み込みを検証します。Unlock用の端末別GPU指定、署名済みPCRポリシーと認証情報の解放も、通常版・貸出版で個別に確認します。
 
-#### TPMの自動復号を試す
-
-TPM試験機能を含む開発イメージでは、署名済みNormal UKIで起動し、F4から次を実行します。登録するのは固定の試験データです。
-
-```sh
-python3 /usr/lib/gpu-root/pair-tpm-probe.py enroll 2>&1
-cp -n /run/gpu-root/pair-tpm-probe.cred /run/gpu-root/ntfs/GPU-Linux/
-```
-
-保存先名が異なる端末では `GPU-Linux` を登録済みのフォルダ名に置き換えます。正常終了後、同じ署名済みNormal UKIで起動すると、起動時のサービスが試験データの復号を試みます。F4で次を確認します。
-
-```sh
-journalctl -b -u gpu-pair-tpm-probe.service --no-pager 2>&1
-```
-
-`TPM probe passed: test value decrypted` を期待します。試験は端末のTPMと現在のPCR 7・11を固定条件として使うため、測定値が変わる更新をまたいだ承認には、別途署名済みPCRポリシーが必要です。開発ビルドへの組み込みには `--debug-console --tpm-probe-packages <取得先>` を指定します。使用するパッケージは `inputs/tpm-probe-inputs.json` に固定しています。
-
 #### 署名付きPCRポリシーの開発経路
 
 `prepare-pair-uki-inputs.py` はUKIに埋め込むカーネル引数に、署名済みMASTERが承認するrootのSHA-256を加えます。この引数がある起動では、initramfsはMASTER署名とdm-verityデータを確認し、rootの指紋が指定値と一致する場合にだけ進みます。
