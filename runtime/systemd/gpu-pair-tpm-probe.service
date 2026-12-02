@@ -1,6 +1,7 @@
 [Unit]
 Description=PAIR BOOT TPM automatic test credential decryption
 ConditionPathExists=/etc/gpu-root/debug-shell-enabled.json
+ConditionPathExists=/run/gpu-root/standard-debug-shell.json
 Requires=gpu-root-storage-guard.service
 After=gpu-root-storage-guard.service systemd-pcrphase.service
 

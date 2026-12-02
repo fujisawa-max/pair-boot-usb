@@ -1,0 +1,23 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+{$PAIR_DISTRIBUTION_HOST} {
+	tls {$PAIR_DISTRIBUTION_TLS_CERT} {$PAIR_DISTRIBUTION_TLS_KEY}
+
+	@documents {
+		method GET HEAD
+		path_regexp documents ^/pair/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?/(?:token|pair-gateway)\.json$
+	}
+	handle @documents {
+		uri strip_prefix /pair
+		root * {$PAIR_DISTRIBUTION_ROOT}
+		header Cache-Control "no-store"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}

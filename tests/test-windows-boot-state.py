@@ -93,7 +93,7 @@ class WindowsBootStateTests(unittest.TestCase):
                 cmdline.write_text('')
                 mapping = {'/run/gpu-root': runtime, '/etc/initrd-release': initrd,
                            '/sys/class/dmi/id/product_uuid': hardware, '/proc/cmdline': cmdline}
-                stack.enter_context(patch.object(api, 'Path', side_effect=lambda p: mapping.get(str(p), Path(p))))
+                stack.enter_context(patch.object(api, 'Path', side_effect=lambda *parts: mapping.get(str(Path(*parts)), Path(*parts))))
                 stack.enter_context(patch.object(api, 'require_no_nvidia'))
                 stack.enter_context(patch.object(api.os, 'getpid', return_value=42))
                 stack.enter_context(patch.object(api, 'device', side_effect=['/dev/fixture-usb', '/dev/fixture-root']))

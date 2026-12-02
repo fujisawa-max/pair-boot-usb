@@ -6,7 +6,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 API = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'runtime/pair-gateway.py'))
 CONFIG = {
@@ -86,6 +86,28 @@ class GatewayTests(unittest.TestCase):
                 select(vip, links, wired, requested)
         with self.assertRaisesRegex(ValueError, 'already configured'):
             select(vip, links + [link('enp4s0', str(vip.ip))], wired, 'enp2s0')
+
+    def test_gateway_waits_for_ipv4_and_rejects_ambiguous_links(self):
+        wait = API['wait_for_interface']
+        vip = ipaddress.IPv4Interface(CONFIG['virtual_ipv4'])
+        stopped = Mock()
+        stopped.is_set.return_value = False
+        ready = link('enp1s0', '192.0.2.2')
+        with patch.dict(wait.__globals__, {'is_wired': lambda _: True,
+                                           'command': Mock(side_effect=[b'[]', json.dumps([ready]).encode()])}):
+            self.assertEqual(wait(vip, None, stopped), 'enp1s0')
+        stopped.wait.assert_called_once_with(1)
+
+        with patch.dict(wait.__globals__, {'command': Mock(return_value=b'[]')}):
+            with self.assertRaisesRegex(RuntimeError, 'after waiting for network'):
+                wait(vip, None, stopped, timeout=0)
+        links = json.dumps([ready, link('enp2s0', '192.0.2.3')]).encode()
+        with patch.dict(wait.__globals__, {'is_wired': lambda _: True,
+                                           'command': Mock(return_value=links)}):
+            with self.assertRaises(ValueError) as error:
+                wait(vip, None, stopped)
+        self.assertNotIsInstance(error.exception, API['InterfaceNotReady'])
+        stopped.wait.assert_called_once_with(1)
 
     def test_bearer_checks_hash_expiry_and_duplicate_headers(self):
         token = 'A' * 43

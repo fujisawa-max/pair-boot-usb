@@ -28,7 +28,9 @@ def normal_cmdline(usb_uuid, shared_registry=False):
     return common + (" gpu_root.shared_registry=1" if shared_registry else "")
 
 
-def generate(usb_uuid, profiles, shared_registry=False):
+def generate(usb_uuid, profiles, shared_registry=False, *, signed_uki_loan=False):
+    if signed_uki_loan and not shared_registry:
+        raise ValueError('Signed UKI loan menu requires shared registration')
     common = normal_cmdline(usb_uuid, shared_registry)
     lines = ["set timeout=15", "set default=1", "insmod part_gpt", "insmod ext2", "insmod smbios",
              f"search --no-floppy --fs-uuid --set=root {usb_uuid}",
@@ -46,6 +48,13 @@ def generate(usb_uuid, profiles, shared_registry=False):
                   '    load_env --file="($gpu_disk,gpt3)/gpu-config/hosts/$gpu_host_uuid.env" gpu_targets gpu_default',
                   '  fi', 'fi',
                   'if [ "$gpu_targets" = unsupported -o "$gpu_default" = 0 ]; then', '  set default=0', 'fi']
+    if signed_uki_loan:
+        lines += ['insmod chain',
+                  'if [ "$gpu_targets" = unconfigured ]; then', '  set default=0', 'fi']
+        for mode in ('normal', 'unlock'):
+            lines += [f'menuentry "PAIR {mode.title()} / signed UKI" {{',
+                      f'  if chainloader /boot/pair-{mode}.efi; then', '    boot', '  fi', '}']
+        return "\n".join(lines) + "\n"
     for title, extra in (("Normal / baseline", ""), ("gpu-unlock enabled / RTX 20/40 experimental", " gpu_unlock.targets=$gpu_targets")):
         lines += [f'menuentry "{title}" {{', f"  linux /boot/vmlinuz {common}{extra}",
                   "  initrd /boot/initramfs.img", "}"]

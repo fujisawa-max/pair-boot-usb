@@ -107,6 +107,7 @@ def main():
     shutil.copy2(ROOT / 'scripts/manage-pair-gateway-tokens.py',
                  fedora / 'tools/manage-pair-gateway-tokens.py')
     shutil.copy2(ROOT / 'scripts/check-pair-gateway-bundle.py', fedora / 'tools/check-pair-gateway-bundle.py')
+    shutil.copy2(ROOT / 'scripts/pair_key_paths.py', fedora / 'tools/pair_key_paths.py')
     shutil.copy2(ROOT / 'scripts/make-pair-test-credentials.sh',
                  fedora / 'tools/make-pair-test-credentials.sh')
     shutil.copy2(ROOT / 'runtime/pair-gateway.py', fedora / 'tools/pair-gateway.py')

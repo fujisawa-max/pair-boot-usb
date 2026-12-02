@@ -18,8 +18,7 @@ BASE = ROOT / '.cache/repositories'
 HISTORY = 'debian-history-inputs.json'
 HISTORY_INDEX = 'main/binary-amd64/Packages.xz'
 LOCKS = ('debian-build-inputs.json', 'debian-runtime-inputs.json', 'debian-build-tools-inputs.json',
-         'nvidia-driver-inputs.json', 'candidate-network-inputs.json', 'debian-support-inputs.json',
-         'updater-inspection-tools.json')
+         'nvidia-driver-inputs.json', 'candidate-network-inputs.json', 'debian-support-inputs.json')
 
 
 def fields(text):

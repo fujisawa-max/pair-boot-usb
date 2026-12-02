@@ -171,7 +171,8 @@ ca_openssl req -passin -new -x509 -sha256 -days 365 \
     -key ca-signing.key.pem -out ca.pem \
     -subj '/CN=PAIR Lab Test CA' \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign'
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -addext 'subjectKeyIdentifier=hash'
 
 # 原文は学生への配布用ファイルにだけ保存する。
 python3 - "$token_count" "$token_expires_at" <<'PY'
@@ -223,9 +224,11 @@ for node in "$@"; do
             'basicConstraints=critical,CA:FALSE' \
             'keyUsage=critical,digitalSignature,keyEncipherment' \
             'extendedKeyUsage=serverAuth' \
+            'subjectKeyIdentifier=hash' \
+            'authorityKeyIdentifier=keyid:always' \
             "subjectAltName=DNS:$dns_name")
 
-    openssl verify -CAfile ca.pem -purpose sslserver \
+    openssl verify -x509_strict -CAfile ca.pem -no-CApath -no-CAstore -purpose sslserver \
         -verify_hostname "$dns_name" "$dir/fullchain.pem"
 
     install -m 0600 -- ca.pem "$dir/ca.pem"

@@ -1,9 +1,0 @@
-{
-  "schema": 1,
-  "directory": "inputs/updater-contract/v3",
-  "contract_version": 1,
-  "contract_revision": 3,
-  "contents_sha256": "216e5198f17ad23503a8f087af9b87b88cb8e142548a26810669ce8e1009144f",
-  "contract_lock_sha256": "62cd3c41830dd98a3fe0a94051d512e32841ecb1cc757b3cc4fe71daaaa8946e",
-  "source": "Pinned standard contract revision 1.3 for updater 1.99.6 receipt-aware source selection"
-}

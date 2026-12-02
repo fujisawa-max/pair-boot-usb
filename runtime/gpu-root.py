@@ -82,6 +82,23 @@ def check_boot_mode(config, profile):
     return test
 
 
+def uki_unlock_requested(config):
+    if 'gpu_root.uki_unlock' not in config:
+        return False
+    if (config['gpu_root.uki_unlock'] != '1' or
+            not config.get('gpu_root.uki_root_sha256') or
+            config.get('gpu_root.shared_registry') != '1' or
+            'gpu_root.no_gpu_test' in config or 'gpu_unlock.targets' in config):
+        raise SafetyError('Signed Unlock requires a root-bound UKI and shared registration')
+    return True
+
+
+def standard_debug_allowed(uki_profile, signed_profiles, observation, stub_present):
+    return (uki_profile == 'standard' and signed_profiles == ['standard']
+            and observation['dm_verity_root'] is True and observation['secure_boot'] is True
+            and observation['setup_mode'] is False and stub_present)
+
+
 def run(*args, **kwargs):
     return subprocess.run(list(args), check=True, text=True, capture_output=True, **kwargs).stdout.strip()
 
@@ -565,11 +582,13 @@ def boot(config):
     if not Path("/etc/initrd-release").exists() or config.get("gpu_root.allow_ntfs_write") != "1":
         raise SafetyError("Only dedicated initramfs with explicit gpu_root.allow_ntfs_write=1 may run")
     test = config.get('gpu_root.no_gpu_test') == '1'
+    uki_unlock = uki_unlock_requested(config)
     if test:
         require_no_nvidia()
-    else:
+    elif not uki_unlock:
         require_gpu_unlock_loaded()
     usb = device(config.get("gpu_root.usb_uuid", ""))
+    usb_parent = Path("/sys/class/block", Path(usb).name).resolve().parent.name
     state = Path("/run/gpu-root")
     state.mkdir(mode=0o700, exist_ok=True)
     usb_mount = state / "usb"
@@ -608,6 +627,9 @@ def boot(config):
         if uki_root is not None and (authorized is None or not verity_result
                                      or uki_root != manifest['sha256']):
             raise SafetyError('MASTER root differs from the root authorized by the UKI')
+        uki_profile = config.get('gpu_root.uki_profile')
+        if uki_profile is not None and (uki_root is None or profile_result != [uki_profile]):
+            raise SafetyError('MASTER profile differs from the profile authorized by the UKI')
         stub_signature = Path('/.extra/tpm2-pcr-signature.json')
         runtime_signature = Path('/run/systemd/tpm2-pcr-signature.json')
         if uki_root is not None and stub_signature.is_file() and not runtime_signature.exists():
@@ -640,14 +662,25 @@ def boot(config):
             raise SafetyError("NTFS is already mounted; refusing reuse")
         selected = [word.split("=", 1)[1] for word in Path("/proc/cmdline").read_text().split()
                     if word.startswith("gpu_unlock.targets=")]
-        if manifest.get('automatic_root_recovery') is True and not test:
+        if uki_unlock:
+            observation = integrity['boot_observation'](False)
+            if (observation['secure_boot'] is not True or observation['setup_mode'] is not False
+                    or not any(Path('/sys/firmware/efi/efivars').glob('StubInfo-*'))):
+                raise SafetyError('Signed Unlock requires a Secure Boot UKI')
+        if (uki_unlock or manifest.get('automatic_root_recovery') is True) and not test:
             policy = runpy.run_path('/usr/lib/fleet-registry.py')
             gpu = Path('/sys/bus/pci/devices') / profile['gpu_bdf']
             actual = (gpu / 'vendor').read_text().strip().removeprefix('0x') + ':' + (gpu / 'device').read_text().strip().removeprefix('0x')
             if actual.lower() != profile['gpu_pci_id']:
                 raise SafetyError('Registered GPU PCI identity changed; review from Fedora')
-            if selected and profile['gpu_pci_id'] not in policy['GPU_UNLOCK_IDS']:
+            if (selected or uki_unlock) and profile['gpu_pci_id'] not in policy['GPU_UNLOCK_IDS']:
                 raise SafetyError('GPU supports Normal mode only in this release; reboot and select Normal')
+            if uki_unlock:
+                if (gpu / 'driver').is_symlink() or Path('/sys/module/gpu_unlock').exists():
+                    raise SafetyError('GPU already has an early driver; signed Unlock cannot proceed')
+                run('modprobe', 'gpu_unlock', 'targets=' + profile['gpu_bdf'])
+                require_gpu_unlock_loaded()
+                selected = [profile['gpu_bdf']]
         if selected and (len(selected) != 1 or selected[0].lower() != profile.get("gpu_bdf", "").lower()):
             raise SafetyError("Unlock target must match the explicit GPU BDF in this host inventory")
         master = usb_mount / "gpu-linux/root.img"
@@ -749,6 +782,7 @@ def boot(config):
         models_mounted = True
         run("mount", "-o", "remount,bind,ro,nodev,nosuid,noexec", "/sysroot/models")
         run("umount", str(usb_mount))
+        observation = integrity['boot_observation'](verity_open)
         new_json(state / "state.json", {"loop": loop, "created": created,
                                         **({'verity_hash_loop': hash_loop} if verity_open else {}),
                                         "version": release["version"],
@@ -756,12 +790,17 @@ def boot(config):
                                         "usb_version": manifest["version"], "windows_computer_name": profile.get("windows_computer_name"), "state_schema": 1, "state_loop": state_loop,
                                         "mode": "TEST" if test else ("Unlock" if selected else "Normal"),
                                         "storage_directory": parent.name,
-                                        "boot_observation": integrity['boot_observation'](verity_open),
+                                        "boot_observation": observation,
                                         **({'verified_root_sha256': manifest['sha256']} if verity_open else {}),
                                         "uki_root_bound": uki_root is not None,
-                                        "usb_device": usb, "usb_unmounted": True, **storage_state})
+                                        "usb_device": usb,
+                                        "usb_parent": usb_parent,
+                                        "usb_unmounted": True, **storage_state})
         if profile_result == ['standard']:
             new_json(state / 'standard-diagnostics.json', {'profile': 'standard'})
+        stub_present = Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()
+        if standard_debug_allowed(uki_profile, profile_result, observation, stub_present):
+            new_json(state / 'standard-debug-shell.json', {'profile': 'standard'})
         # /run survives switch_root; shutdown hook tears down root -> loop -> NTFS.
     except BaseException:
         if models_mounted:

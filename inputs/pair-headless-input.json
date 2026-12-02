@@ -1,8 +1,25 @@
 {
   "schema": 1,
-  "version": "1.0.0",
-  "source_commit": "85f523d3624cf1596bdda6e36c28eb8ad3969737",
-  "url": "https://github.com/NVIDIA/Personal-AI-Router/releases/download/v1.0.0/service-binaries-linux-x64.zip",
-  "sha256": "94a7d86805c9297fd0dd07b288176955273e8c98ab65fa8848f520e8081f2c54",
-  "archive_file": ".cache/service-binaries-linux-x64-v1.0.0.zip"
+  "version": "1.1.1",
+  "source_commit": "782f8b95000925a0b7da82457defd475df7af442",
+  "archives": [
+    {
+      "name": "services",
+      "url": "https://github.com/NVIDIA/Personal-AI-Router/releases/download/v1.1.1/service-binaries-linux-x64.zip",
+      "sha256": "a9275d9f75ccf1c4710cd785e65b57002036bdad70ba0845a69481f9b7fe0177",
+      "archive_file": ".cache/service-binaries-linux-x64-v1.1.1.zip"
+    },
+    {
+      "name": "LICENSE",
+      "url": "https://raw.githubusercontent.com/NVIDIA/Personal-AI-Router/782f8b95000925a0b7da82457defd475df7af442/LICENSE",
+      "sha256": "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45",
+      "file": ".cache/pair-v1.1.1-LICENSE"
+    },
+    {
+      "name": "THIRD_PARTY_NOTICES.md",
+      "url": "https://github.com/NVIDIA/Personal-AI-Router/releases/download/v1.1.1/THIRD_PARTY_NOTICES.md",
+      "sha256": "5893489721a3b53d54a5176350f7cf24d870219e61b2c52f6de2a630e1ffa411",
+      "file": ".cache/pair-v1.1.1-THIRD_PARTY_NOTICES.md"
+    }
+  ]
 }

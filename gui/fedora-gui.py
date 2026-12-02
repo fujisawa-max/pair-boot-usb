@@ -372,8 +372,8 @@ def gateway_generate(tool, hostname):
     show(T('result'), str(target) + '\n' + result.stdout.strip())
 
 
-def gateway_encrypt(directory, hostname, ca):
-    key = dialog('--file-selection', '--title=' + T('gateway_policy_key'))
+def gateway_encrypt(directory, hostname, ca, key=None):
+    key = key or dialog('--file-selection', '--title=' + T('gateway_policy_key'))
     digest = dialog('--entry', '--text=' + T('gateway_policy_digest')).strip().lower()
     parent = Path(dialog('--file-selection', '--directory', '--title=' + T('gateway_cred_destination')))
     if not parent.is_absolute() or parent.resolve() != parent or not parent.is_dir():
@@ -407,11 +407,24 @@ def gateway_enrollment(tool):
     if action == 'generate':
         gateway_generate(generator, hostname)
         return
+    root = None
+    ca = None
+    if action in ('verify', 'bundle', 'encrypt'):
+        mode = select_id(T('gateway'), [{'id': 'root', 'label': 'gateway_keys_root'},
+                                       {'id': 'manual', 'label': 'gateway_trusted_ca'}])
+        if mode == 'root':
+            paths = runpy.run_path(str(tool.with_name('pair_key_paths.py')))
+            root = os.environ.get('PAIR_KEYS_ROOT') or dialog(
+                '--file-selection', '--directory', '--title=' + T('gateway_keys_root'))
+            cluster = os.environ.get('PAIR_CLUSTER_ID') or dialog(
+                '--entry', '--text=' + T('gateway_cluster_id'))
+            ca = str(paths['gateway_dir'](root, cluster, hostname) / 'ca.pem')
     if action in ('bundle', 'encrypt'):
         directory = dialog('--file-selection', '--directory', '--title=' + T('gateway_bundle_directory'))
-        ca = dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
+        ca = ca or dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
         if action == 'encrypt':
-            gateway_encrypt(directory, hostname, ca)
+            key = str(paths['policy_public'](root, os.environ.get('PAIR_TPM_POLICY_ID', 'pair-boot'))) if root else None
+            gateway_encrypt(directory, hostname, ca, key)
             return
         with busy():
             result = subprocess.run([sys.executable, str(bundle_tool), '--directory', directory,
@@ -433,7 +446,7 @@ def gateway_enrollment(tool):
         confirm(T('confirm'), T('gateway_request') + '\n' + str(output))
         arguments = ['--output', str(output)]
     else:
-        ca = dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
+        ca = ca or dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
         certificate = dialog('--file-selection', '--title=' + T('gateway_server_certificate'))
         arguments = ['--csr', str(directory / 'node.csr.pem'), '--node-key', str(directory / 'key.pem'),
                      '--ca-cert', ca, '--certificate', certificate]

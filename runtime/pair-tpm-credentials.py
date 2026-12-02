@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enroll or restore a gateway bundle for the current measured Normal boot."""
+"""Enroll or restore a gateway bundle for the current measured boot."""
 import argparse
 import base64
 import json
@@ -31,7 +31,7 @@ def crypto(action, data, *options, name=NAME):
     return result.stdout
 
 
-def restore_bundle(gateway, storage, cfg, boot, binding):
+def restore_bundle(gateway, storage, boot, binding):
     encrypted = gateway['read_file'](storage, SIGNED_NAME + '.cred', optional=True)
     if encrypted is not None:
         if (not boot.get('uki_root_bound') or not PCR_SIGNATURE.is_file()
@@ -42,7 +42,7 @@ def restore_bundle(gateway, storage, cfg, boot, binding):
             raise ValueError('Expected systemd TPM2 credential with signed PCR policy')
         bundle = gateway['parse'](crypto('decrypt', encrypted,
                                         '--tpm2-signature=' + str(PCR_SIGNATURE), name=SIGNED_NAME))
-        if bundle.get('schema') != 2 or bundle.get('dns_name') != cfg['dns_name']:
+        if bundle.get('schema') != 2 or not isinstance(bundle.get('dns_name'), str):
             raise ValueError('Signed PCR credential belongs to a different gateway')
         return bundle
     encrypted = gateway['read_file'](storage, NAME + '.cred', optional=True)
@@ -68,18 +68,25 @@ def main():
     args = parser.parse_args()
     try:
         gateway = runpy.run_path(str(Path(__file__).with_name('pair-gateway.py')))
-        configured = gateway['configured_gateway']()
-        if configured is None and args.action == 'restore':
+        storage = gateway['registered_storage']()
+        if storage is None:
+            return
+        signed = args.action == 'restore' and os.path.lexists(storage / (SIGNED_NAME + '.cred'))
+        configured = None if signed else gateway['configured_gateway']()
+        if not signed and configured is None:
             return
         boot = json.loads((STATE / 'state.json').read_text())
         observation = boot['boot_observation']
         digest = boot.get('verified_root_sha256', '')
-        if (configured is None or os.geteuid() != 0 or boot.get('mode') != 'Normal'
+        mode = boot.get('mode')
+        eligible = mode == 'Normal' or (args.action == 'restore' and mode == 'Unlock'
+                                        and boot.get('uki_root_bound') is True)
+        if (os.geteuid() != 0 or not eligible
                 or observation.get('secure_boot') is not True or observation.get('setup_mode') is not False
                 or not re.fullmatch('[0-9a-f]{64}', digest) or not DEVICE.is_char_device()
                 or not Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()):
-            raise ValueError('Enabled gateway on a verified Normal UKI with TPM is required')
-        storage, cfg = configured
+            raise ValueError('Enabled gateway on a verified UKI with TPM is required')
+        cfg = configured[1] if configured is not None else None
         binding = {'root_sha256': digest, 'gateway': cfg}
         with tempfile.TemporaryDirectory(prefix='pair-tpm-', dir='/run') as scratch:
             temporary = Path(scratch)
@@ -97,17 +104,30 @@ def main():
                 return
             if os.path.lexists(DEST):
                 raise ValueError('Existing RAM credentials')
-            bundle = restore_bundle(gateway, storage, cfg, boot, binding)
+            bundle = restore_bundle(gateway, storage, boot, binding)
             if bundle is None:
                 print('Gateway TPM restore skipped: no enrolled bundle')
                 return
-            if set(bundle['files']) != set(FILES):
-                raise ValueError('Unexpected gateway credential files')
+            files = {name: base64.b64decode(content, validate=True)
+                     for name, content in bundle['files'].items()}
+            distributed = 'gateway-distribution.json' in files
+            if distributed:
+                if not signed:
+                    raise ValueError('Distribution requires signed PCR credentials')
+                hostname = bundle['dns_name']
+            else:
+                configured = gateway['configured_gateway']()
+                if configured is None:
+                    return
+                hostname = configured[1]['dns_name']
+                if signed and bundle['dns_name'] != hostname:
+                    raise ValueError('Credential is bound to a different gateway')
+            gateway['validate_credential_files'](files, hostname)
             source = temporary / 'credentials'
             source.mkdir(mode=0o700)
-            for name in FILES:
-                write(source, name, base64.b64decode(bundle['files'][name], validate=True))
-            gateway['setup_credentials'](cfg['dns_name'], checked, source=source)
+            for name, content in files.items():
+                write(source, name, content)
+            gateway['setup_credentials'](hostname, checked, source=source, tls_only=distributed)
             source.rename(DEST)
             print('Gateway TPM restore passed')
     except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as error:

@@ -1,6 +1,7 @@
 [Unit]
 Description=PAIR BOOT temporary root shell for development and troubleshooting
 ConditionPathExists=/etc/gpu-root/debug-shell-enabled.json
+ConditionPathExists=/run/gpu-root/standard-debug-shell.json
 After=multi-user.target
 Conflicts=getty@tty4.service
 

@@ -128,7 +128,7 @@ def main():
             if (fedora / name).is_file():
                 verify('fedora-live.img', name, fedora / name)
     else:
-        fat_api = runpy.run_path(str(ROOT / 'scripts/updater-artifacts.py'))
+        fat_api = runpy.run_path(str(ROOT / 'scripts/media-artifacts.py'))
         volume = fat_api['Fat'](output / 'usb-logs.img', 'GPU-LOGS')
         try:
             expected = {str(p.relative_to(config)) for p in config.rglob('*') if p.is_file()}
@@ -141,8 +141,9 @@ def main():
         if 'Fedora Live' in (tree / 'boot/grub/grub.cfg').read_text():
             raise ValueError('Loan menu includes Fedora')
     master_files = ['/gpu-linux/root.img', '/boot/initramfs.img', '/boot/grub/grub.cfg']
-    if (tree / 'boot/pair-normal.efi').is_file():
-        master_files.append('/boot/pair-normal.efi')
+    for uki in ('pair-normal.efi', 'pair-unlock.efi'):
+        if (tree / 'boot' / uki).is_file():
+            master_files.append('/boot/' + uki)
     if (tree / 'gpu-linux/state.img').is_file():
         master_files.append('/gpu-linux/state.img')
     for path in master_files:

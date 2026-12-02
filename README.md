@@ -43,7 +43,6 @@ English versions are linked where available. Links marked (Japanese) lead to Jap
 3. **[Quick Start Guide](docs/quick-start.md)**: Gathering system info on Windows, enrolling MOK/PC registration on Fedora, and launching PAIR BOOT.
 
 ### Operation & Integration
-* **[Partial Update Manifest](docs/updater/update-bundle.md)**: Generate an updater bundle and explicitly identify compatible source media.
 * **[Windows and Fedora Management Tools (Japanese)](docs/management-ui.md)**: Operation categories, PC names, and legacy registry conversion.
 * **[Operation, Models, and Recovery (Japanese)](docs/user-guide.md)**: How to deploy LLM models, proper shutdown/USB removal procedures, and troubleshooting.
 * **[Ledger Management via Windows (Japanese)](docs/windows-fleet.md)**: Procedures for consolidating registration data from multiple PCs onto a single Windows machine.

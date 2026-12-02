@@ -100,8 +100,8 @@ def main():
         parser.error("diagnostic and local-console are separate boot modes")
     if args.debug_console and not args.local_console:
         parser.error("debug-console requires local-console")
-    if args.tpm_probe_packages and not args.debug_console:
-        parser.error("tpm-probe-packages requires debug-console")
+    if args.tpm_probe_packages and not (args.debug_console or args.unattended_trial):
+        parser.error("tpm-probe-packages requires debug-console or unattended-trial")
     if args.unattended_trial and not (args.tpm_probe_packages and args.boot_integrity_signer):
         parser.error("unattended-trial requires TPM packages and a boot integrity signer")
     output = args.output.resolve()
@@ -184,8 +184,10 @@ def main():
     write(stage, "/etc/hostname", "")
     write(stage, "/etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n")
     write(stage, "/etc/fstab", "# Root loop and backing NTFS are managed by the initramfs; no Windows mounts here.\n")
-    write(stage, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\ngpu:x:1000:1000:GPU user:/home/gpu:/bin/bash\npair-gateway:x:997:997:PAIR gateway:/nonexistent:/usr/sbin/nologin\nmessagebus:x:996:996:System Message Bus:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:995:995:systemd Network Management:/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
-    write(stage, "/etc/group", "root:x:0:\ngpu:x:1000:\npair-gateway:x:997:\nmessagebus:x:996:\nsystemd-network:x:995:\nnogroup:x:65534:\n")
+    resolve_user = "systemd-resolve:x:994:994:systemd Resolver:/nonexistent:/usr/sbin/nologin\n" if args.network_overlay else ""
+    resolve_group = "systemd-resolve:x:994:\n" if args.network_overlay else ""
+    write(stage, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\ngpu:x:1000:1000:GPU user:/home/gpu:/bin/bash\npair-gateway:x:997:997:PAIR gateway:/nonexistent:/usr/sbin/nologin\nmessagebus:x:996:996:System Message Bus:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:995:995:systemd Network Management:/nonexistent:/usr/sbin/nologin\n" + resolve_user + "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
+    write(stage, "/etc/group", "root:x:0:\ngpu:x:1000:\npair-gateway:x:997:\nmessagebus:x:996:\nsystemd-network:x:995:\n" + resolve_group + "nogroup:x:65534:\n")
     write(stage, "/etc/shadow", "root:!:20000:0:99999:7:::\ngpu:!:20000:0:99999:7:::\nmessagebus:!:20000:0:99999:7:::\n").chmod(0o600)
     symlink(stage, "/var/lib/dbus/machine-id", "/etc/machine-id")
     for path in stage.glob("etc/ssh/ssh_host_*"):
@@ -267,6 +269,8 @@ def main():
         symlink(stage, "/etc/systemd/system/multi-user.target.wants/systemd-resolved.service",
                 "/usr/lib/systemd/system/systemd-resolved.service")
         symlink(stage, "/etc/systemd/system/sockets.target.wants/dbus.socket", "/usr/lib/systemd/system/dbus.socket")
+        symlink(stage, "/etc/systemd/system/dbus-org.freedesktop.resolve1.service",
+                "/usr/lib/systemd/system/systemd-resolved.service")
         symlink(stage, "/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf")
     mask_console_logins(stage)
     if args.local_console:

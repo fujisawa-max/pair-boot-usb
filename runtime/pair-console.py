@@ -3,11 +3,30 @@
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import signal
 import subprocess
 import sys
 import termios
+
+
+def boot_usb_absent(state, block_devices=Path('/sys/class/block')):
+    if state.get('usb_unmounted') is not True or state.get('root_storage_on_boot_usb') is True:
+        return False
+    device = state.get('usb_device', '')
+    parent = state.get('usb_parent', '')
+    if not re.fullmatch(r'/dev/[A-Za-z0-9._+-]+', device) or not re.fullmatch(r'[A-Za-z0-9_+-][A-Za-z0-9._+-]*', parent):
+        return False
+    if not block_devices.is_dir():
+        return False
+    for name in (Path(device).name, parent):
+        try:
+            (block_devices / name).lstat()
+        except FileNotFoundError:
+            continue
+        return False
+    return True
 
 
 def usb_notice(state_path=Path('/run/gpu-root/state.json'),
@@ -17,6 +36,8 @@ def usb_notice(state_path=Path('/run/gpu-root/state.json'),
         state = json.loads(state_path.read_text())
         if json.loads(shutdown_state.read_text()).get('ready') is not True or not os.access(shutdown, os.X_OK):
             raise ValueError('RAM shutdown environment is not ready')
+        if boot_usb_absent(state):
+            return 'BOOT USB: NOT CONNECTED'
         if verify is None:
             verify = runpy.run_path(str(Path(__file__).with_name('announce-usb-ready.py')))['verify']
         verify(state)
@@ -28,11 +49,20 @@ def usb_notice(state_path=Path('/run/gpu-root/state.json'),
         return 'KEEP USB INSERTED: removal was not verified.\nReason: ' + str(error)
 
 
-def usb_status():
+def usb_status(*, color_only=False, foreground_only=False):
     # Use fixed strings in the tmux status. The menu retains detailed reasons.
-    if usb_notice().startswith('USB CAN BE REMOVED NOW:'):
-        return 'BOOT USB: SAFE TO REMOVE'
-    return 'BOOT USB: KEEP CONNECTED (removal not verified)'
+    notice = usb_notice()
+    if notice == 'BOOT USB: NOT CONNECTED':
+        message, background, foreground = notice, 'yellow', 'black'
+    elif notice.startswith('USB CAN BE REMOVED NOW:'):
+        message, background, foreground = 'BOOT USB: SAFE TO REMOVE', 'blue', 'white'
+    else:
+        message, background, foreground = 'BOOT USB: KEEP CONNECTED (removal not verified)', 'red', 'white'
+    if color_only:
+        return background
+    if foreground_only:
+        return foreground
+    return message
 
 
 def start_pair():
@@ -121,8 +151,9 @@ def menu(notice, source, output, launch=start_pair, power=request_power, wait=wa
 def main():
     if os.geteuid() != 0 or not Path('/run/gpu-root/state.json').is_file():
         sys.exit('Managed GPU Linux root and service privileges are required.')
-    if sys.argv[1:] == ['--usb-status']:
-        print(usb_status())
+    if sys.argv[1:] in (['--usb-status'], ['--usb-status-color'], ['--usb-status-foreground']):
+        print(usb_status(color_only=sys.argv[1] == '--usb-status-color',
+                         foreground_only=sys.argv[1] == '--usb-status-foreground'))
         return 0
     tmux = Path('/usr/bin/tmux')
     config = Path('/usr/lib/gpu-root/pair-console-tmux.conf')
@@ -140,7 +171,9 @@ def main():
     if Path('/etc/gpu-root/unattended-trial').is_file():
         boot = json.loads((state / 'state.json').read_text())
         observations = boot.get('boot_observation', {})
-        if (boot.get('mode') == 'Normal' and boot.get('verified_root_sha256')
+        mode = boot.get('mode')
+        eligible = mode == 'Normal' or (mode == 'Unlock' and boot.get('uki_root_bound') is True)
+        if (eligible and boot.get('verified_root_sha256')
                 and observations.get('secure_boot') is True
                 and observations.get('setup_mode') is False
                 and Path('/sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').is_file()):

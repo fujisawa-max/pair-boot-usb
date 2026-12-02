@@ -325,8 +325,8 @@ def deploy(registry, mount, now=None):
             data = b'# GRUB Environment Block\ngpu_targets=unconfigured\ngpu_default=0\n'
             data += b'#' * (1024 - len(data))
         else:
-            data = environment(item['gpu_bdf'], item['gpu_pci_id'] in GPU_UNLOCK_IDS,
-                               item['gpu_pci_id'] != '10de:2504')
+            unlock = item['gpu_pci_id'] in GPU_UNLOCK_IDS
+            data = environment(item['gpu_bdf'], unlock=unlock, default_normal=not unlock)
         atomic_write(hosts / (item['hardware_uuid'] + '.env'), data)
     # Commit registry last. Partial environment updates cannot bypass runtime matching.
     atomic_write(current, encode(value))

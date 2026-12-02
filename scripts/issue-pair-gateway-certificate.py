@@ -2,6 +2,7 @@
 """Prepare a node CSR, or issue and verify its public HTTPS certificate."""
 import argparse
 import os
+import runpy
 from pathlib import Path
 import re
 import secrets
@@ -9,6 +10,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+
+_paths = runpy.run_path(str(Path(__file__).with_name('pair_key_paths.py')))
+gateway_dir = _paths['gateway_dir']
 
 ROOT = Path(__file__).resolve().parents[1]
 DNS = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'
@@ -46,7 +50,7 @@ def openssl(*args, interactive=False):
 
 
 def check_certificate(csr, ca, certificate, hostname, node_key=None):
-    openssl('verify', '-CAfile', ca, '-no-CApath', '-no-CAstore',
+    openssl('verify', '-x509_strict', '-CAfile', ca, '-no-CApath', '-no-CAstore',
             '-check_ss_sig', '-purpose', 'sslserver', '-verify_hostname', hostname, certificate)
     san = openssl('x509', '-in', certificate, '-noout', '-ext', 'subjectAltName')
     names = san.partition(b'\n')[2].strip()
@@ -119,7 +123,7 @@ def issue(args, work, csr, ca):
         'keyUsage=critical,digitalSignature\n'
         'extendedKeyUsage=serverAuth\n'
         'subjectKeyIdentifier=hash\n'
-        'authorityKeyIdentifier=keyid,issuer\n'
+        'authorityKeyIdentifier=keyid:always\n'
         f'subjectAltName=DNS:{args.dns_name}\n', encoding='ascii')
     certificate = work / 'fullchain.pem'
     openssl('x509', '-req', '-in', csr, '-CA', ca, '-CAkey', key,
@@ -144,8 +148,10 @@ def main():
     for command in (issuing, checking):
         command.add_argument('--dns-name', required=True)
         command.add_argument('--csr', type=Path, required=True)
-        command.add_argument('--ca-cert', type=Path, required=True)
-    issuing.add_argument('--ca-key', type=Path, required=True)
+        command.add_argument('--ca-cert', type=Path)
+        command.add_argument('--keys-root', type=Path)
+        command.add_argument('--cluster', default=os.environ.get('PAIR_CLUSTER_ID'))
+    issuing.add_argument('--ca-key', type=Path)
     request.add_argument('--dns-name', required=True)
     request.add_argument('--output', type=Path, required=True)
     issuing.add_argument('--output', type=Path, required=True)
@@ -154,6 +160,14 @@ def main():
     checking.add_argument('--node-key', type=Path, help='also check the local node private key')
     checking.add_argument('--output', type=Path, help='save the verified public certificates in a fresh directory')
     args = parser.parse_args()
+    if hasattr(args, 'ca_cert'):
+        try:
+            if args.ca_cert is None:
+                args.ca_cert = gateway_dir(args.keys_root, args.cluster, args.dns_name) / 'ca.pem'
+            if hasattr(args, 'ca_key') and args.ca_key is None:
+                args.ca_key = gateway_dir(args.keys_root, args.cluster, args.dns_name) / 'ca-signing.key.pem'
+        except ValueError as error:
+            parser.error(str(error))
     if len(args.dns_name) > 253 or not DNS.fullmatch(args.dns_name):
         raise ValueError('Specify the approved lowercase gateway DNS name')
     if args.action == 'request':

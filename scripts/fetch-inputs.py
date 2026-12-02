@@ -12,7 +12,6 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
-    'updater-tools': ('updater-inspection-tools.json', '.cache/debian/apt/archives'),
     'debian-build': ('debian-build-inputs.json', '.cache/debian/apt/archives'),
     'debian-runtime': ('debian-runtime-inputs.json', '.cache/debian/apt/archives'),
     'build-tools': ('debian-build-tools-inputs.json', '.cache/debian/apt/archives'),
@@ -33,6 +32,7 @@ PREFIXES = (
     'https://security.debian.org/debian-security/pool/',
     'https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/',
     'https://github.com/NVIDIA/Personal-AI-Router/releases/download/',
+    'https://raw.githubusercontent.com/NVIDIA/Personal-AI-Router/',
     'https://github.com/ggml-org/llama.cpp/releases/download/',
     'https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/',
     'https://download.nvidia.com/XFree86/Linux-x86_64/610.43.03/',
