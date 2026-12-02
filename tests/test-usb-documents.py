@@ -104,6 +104,10 @@ class UsbDocumentTests(unittest.TestCase):
         self.assertEqual(len({name.casefold() for name in plan}), len(plan))
         for name, text in plan.items():
             self.assertNotIn('.ja.md', name)
+            if name.endswith('.zip'):
+                source = next(path for path in API['SAMPLE_ARCHIVES'] if path.name == name)
+                self.assertEqual(text, (ROOT / source).read_bytes())
+                continue
             # Links inside examples are text, not navigation.
             prose = re.sub(r'^```[^\n]*\n.*?^```', '', text, flags=re.M | re.S)
             self.assertNotRegex(prose, r'\[English(?:\|英語)?\]')
@@ -117,4 +121,5 @@ class UsbDocumentTests(unittest.TestCase):
             API['write_documents'](Path(folder), plan)
             self.assertEqual({path.name for path in Path(folder).iterdir()}, set(plan))
             for name, text in plan.items():
-                self.assertEqual((Path(folder) / name).read_text(encoding='utf-8'), text)
+                expected = text.encode('utf-8') if isinstance(text, str) else text
+                self.assertEqual((Path(folder) / name).read_bytes(), expected)

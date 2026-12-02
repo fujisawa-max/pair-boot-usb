@@ -55,7 +55,7 @@ class PairConsoleTests(unittest.TestCase):
     def test_pair_failure_returns_to_choices(self):
         events, text = self.session('1\n2\n', launch_status=17)
         self.assertEqual(events, ['pair', 'reboot', 'wait'])
-        self.assertIn('status=17', text)
+        self.assertIn('PAIR exited (status=17).\n\n1. Restart PAIR', text)
 
     def test_missing_pair_or_systemctl_is_reported(self):
         def missing(*args):
@@ -65,6 +65,21 @@ class PairConsoleTests(unittest.TestCase):
         console['menu']('notice', io.StringIO('1\n2\n'), output, missing, missing, missing)
         self.assertIn('PAIR could not start', output.getvalue())
         self.assertIn('Power request failed', output.getvalue())
+
+    def test_boot_usb_absence_requires_both_block_entries_to_be_gone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            blocks = Path(folder)
+            state = {'usb_device': '/dev/sdb2', 'usb_parent': 'sdb', 'usb_unmounted': True}
+            absent = console['boot_usb_absent']
+            self.assertTrue(absent(state, blocks))
+            self.assertFalse(absent(state, blocks / 'missing'))
+            for field in ('sdb', 'sdb2'):
+                entry = blocks / field
+                entry.symlink_to('gone')
+                self.assertFalse(absent(state, blocks))
+                entry.unlink()
+            self.assertFalse(absent(dict(state, root_storage_on_boot_usb=True), blocks))
+            self.assertFalse(absent(dict(state, usb_unmounted=False), blocks))
 
     def test_usb_notice_requires_shutdown_ready_and_usb_verification(self):
         with tempfile.TemporaryDirectory() as folder:

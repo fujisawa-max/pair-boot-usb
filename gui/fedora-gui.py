@@ -9,6 +9,9 @@ import html
 from pathlib import Path
 import shutil
 import runpy
+import re
+import uuid
+import stat
 import subprocess
 import sys
 
@@ -294,18 +297,199 @@ def name_update(mount, request):
             show(T('failure'), str(error))
 
 
+def gateway_candidate_nodes(paths):
+    nodes = []
+    identities = set()
+    names = set()
+    for path in paths:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise ValueError(T('gateway_invalid_candidate'))
+            data = source.read(1024 * 1024 + 1)
+        try:
+            record = json.loads(data.decode('utf-8-sig'))
+            identity = uuid.UUID(record['hardware_uuid'])
+            name = record['windows_computer_name']
+            storage_ok = (record.get('filesystem') == 'NTFS' if 'kind' in record else bool(record.get('ntfs_uuid')))
+            if (record['schema'] != 1
+                    or record.get('kind', 'windows-standard-candidate') != 'windows-standard-candidate'
+                    or not record.get('storage_directory') or not storage_ok
+                    or identity.int in (0, 2**128 - 1)
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', name)
+                    or re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', name, re.IGNORECASE)
+                    or identity in identities or name.lower() in names):
+                raise ValueError()
+        except (KeyError, AttributeError, TypeError, ValueError) as error:
+            raise ValueError(T('gateway_invalid_candidate')) from error
+        identities.add(identity)
+        names.add(name.lower())
+        nodes.append(name)
+    return nodes
+
+
+def gateway_generate(tool, hostname):
+    parent = Path(dialog('--file-selection', '--directory', '--title=' + T('gateway_parent')))
+    info = parent.stat()
+    if not parent.is_absolute() or parent.resolve() != parent or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError(T('gateway_private_directory'))
+    target = parent / 'pair-gateway-credentials'
+    source = select_id(T('gateway_generate'), [{'id': 'inventory', 'label': 'gateway_inventory_nodes'},
+                                               {'id': 'manual', 'label': 'gateway_nodes'}])
+    if source == 'inventory':
+        paths = dialog('--file-selection', '--multiple', '--separator=\n',
+                       '--file-filter=JSON | *.json', '--title=' + T('gateway_inventory_nodes')).splitlines()
+        nodes = gateway_candidate_nodes(paths)
+    else:
+        nodes = dialog('--entry', '--text=' + T('gateway_nodes')).split()
+    if not nodes:
+        raise ValueError(T('required'))
+    mode = select_id(T('gateway_generate'), [{'id': 'new', 'label': 'gateway_generate'},
+                                             {'id': 'existing', 'label': 'gateway_reuse_ca'}])
+    if mode == 'existing':
+        paths = [dialog('--file-selection', '--title=' + T(label))
+                 for label in ('gateway_trusted_ca', 'gateway_ca_key', 'gateway_token_metadata')]
+        arguments = ['--existing-ca', *paths]
+    else:
+        count = dialog('--entry', '--text=' + T('gateway_count'), '--entry-text=30')
+        expiry = dialog('--entry', '--text=' + T('gateway_expiry'), '--entry-text=+7')
+        arguments = ['--tokens', count, '--token-expiry', expiry]
+    days = dialog('--entry', '--text=' + T('gateway_days'), '--entry-text=30')
+    confirm(T('confirm'), T('gateway_generate' if mode == 'new' else 'gateway_reuse_ca')
+            + '\n' + str(target) + '\n' + '\n'.join(nodes))
+    password = dialog('--password', '--title=' + T('password'))
+    if not password or '\n' in password or (mode == 'new' and
+            password != dialog('--password', '--title=' + T('password_again'))):
+        raise ValueError(T('bad_password'))
+    with busy():
+        result = subprocess.run(
+            ['/bin/bash', str(tool), '--passphrase-stdin', *arguments,
+             '--certificate-days', days, '--', str(target), hostname, *nodes],
+            input=password + '\n', capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(T('failure') + '\n' + str(target))
+    show(T('result'), str(target) + '\n' + result.stdout.strip())
+
+
+def gateway_encrypt(directory, hostname, ca, key=None):
+    key = key or dialog('--file-selection', '--title=' + T('gateway_policy_key'))
+    digest = dialog('--entry', '--text=' + T('gateway_policy_digest')).strip().lower()
+    parent = Path(dialog('--file-selection', '--directory', '--title=' + T('gateway_cred_destination')))
+    if not parent.is_absolute() or parent.resolve() != parent or not parent.is_dir():
+        raise ValueError(T('required'))
+    output = parent / 'pair-gateway-v2.cred'
+    if os.path.lexists(output):
+        raise ValueError(T('gateway_cred_exists'))
+    confirm(T('confirm'), T('gateway_encrypt') + '\n' + str(output))
+    result = invoke({'operation': 'gateway-encrypt', 'directory': directory, 'dns-name': hostname,
+                     'trusted-ca': ca, 'policy-public-key': key, 'policy-key-sha256': digest})
+    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w', encoding='ascii') as stream:
+        stream.write(result['encrypted'])
+    show(T('result'), str(output))
+
+
+def gateway_enrollment(tool):
+    choices = [
+        {'id': 'request', 'label': 'gateway_request'},
+        {'id': 'verify', 'label': 'gateway_verify'},
+    ]
+    bundle_tool = tool.with_name('check-pair-gateway-bundle.py')
+    if bundle_tool.is_file():
+        choices.append({'id': 'bundle', 'label': 'gateway_bundle_check'})
+        choices.append({'id': 'encrypt', 'label': 'gateway_encrypt'})
+    generator = tool.with_name('make-pair-test-credentials.sh')
+    if generator.is_file():
+        choices.append({'id': 'generate', 'label': 'gateway_generate'})
+    action = select_id(T('gateway'), choices)
+    hostname = dialog('--entry', '--title=' + T('gateway'), '--text=' + T('gateway_dns'))
+    if action == 'generate':
+        gateway_generate(generator, hostname)
+        return
+    root = None
+    ca = None
+    if action in ('verify', 'bundle', 'encrypt'):
+        mode = select_id(T('gateway'), [{'id': 'root', 'label': 'gateway_keys_root'},
+                                       {'id': 'manual', 'label': 'gateway_trusted_ca'}])
+        if mode == 'root':
+            paths = runpy.run_path(str(tool.with_name('pair_key_paths.py')))
+            root = os.environ.get('PAIR_KEYS_ROOT') or dialog(
+                '--file-selection', '--directory', '--title=' + T('gateway_keys_root'))
+            cluster = os.environ.get('PAIR_CLUSTER_ID') or dialog(
+                '--entry', '--text=' + T('gateway_cluster_id'))
+            ca = str(paths['gateway_dir'](root, cluster, hostname) / 'ca.pem')
+    if action in ('bundle', 'encrypt'):
+        directory = dialog('--file-selection', '--directory', '--title=' + T('gateway_bundle_directory'))
+        ca = ca or dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
+        if action == 'encrypt':
+            key = str(paths['policy_public'](root, os.environ.get('PAIR_TPM_POLICY_ID', 'pair-boot'))) if root else None
+            gateway_encrypt(directory, hostname, ca, key)
+            return
+        with busy():
+            result = subprocess.run([sys.executable, str(bundle_tool), '--directory', directory,
+                                     '--dns-name', hostname, '--trusted-ca', ca],
+                                    capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or T('failure'))
+        show(T('result'), T('gateway_bundle_verified'))
+        return
+    title = T('gateway_parent' if action == 'request' else 'gateway_node_directory')
+    directory = Path(dialog('--file-selection', '--directory', '--title=' + title))
+    if not directory.is_absolute():
+        raise ValueError(T('gateway_private_directory'))
+    info = directory.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError(T('gateway_private_directory'))
+    if action == 'request':
+        output = directory / 'pair-gateway-registration'
+        confirm(T('confirm'), T('gateway_request') + '\n' + str(output))
+        arguments = ['--output', str(output)]
+    else:
+        ca = ca or dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
+        certificate = dialog('--file-selection', '--title=' + T('gateway_server_certificate'))
+        arguments = ['--csr', str(directory / 'node.csr.pem'), '--node-key', str(directory / 'key.pem'),
+                     '--ca-cert', ca, '--certificate', certificate]
+    with busy():
+        result = subprocess.run([sys.executable, str(tool), action, '--dns-name', hostname, *arguments],
+                                capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or T('failure'))
+    if action == 'request':
+        show(T('result'), T('gateway_send_csr') + '\n' + str(output / 'node.csr.pem'))
+    else:
+        show(T('result'), T('gateway_verified'))
+
+
 def main():
     if not shutil.which('zenity'):
         sys.exit('Zenity is required; use the CLI instructions.')
     categories = [{'id': item, 'label': item} for item in ('registry', 'registration', 'mok', 'maintenance', 'language')]
+    show_debug = False
+    gateway_tool = HERE.parent / 'tools/issue-pair-gateway-certificate.py'
+    if gateway_tool.is_file():
+        categories.insert(2, {'id': 'gateway', 'label': 'gateway'})
     while True:
         try:
             try:
-                category = select_id(T('title') + ' — ' + T('pick_category'), categories, True)
+                category = select_id(T('title') + ' — ' + T('pick_category'),
+                                     [*categories, {'id': 'debug-settings', 'label': 'debug_settings'}], True)
             except Cancelled:
                 return
             if category is None:
                 show_usage()
+                continue
+            if category == 'debug-settings':
+                try:
+                    selection = dialog('--list', '--checklist', '--title=' + T('debug_settings'),
+                                       '--column=' + T('enabled'), '--column=' + T('option'),
+                                       'TRUE' if show_debug else 'FALSE', T('show_debug'))
+                    show_debug = bool(selection)
+                except Cancelled:
+                    pass
+                continue
+            if category == 'gateway':
+                gateway_enrollment(gateway_tool)
                 continue
             if category == 'language':
                 try:
@@ -315,6 +499,8 @@ def main():
                 continue
             try:
                 entries = UI['operations']('fedora', category)
+                if not show_debug:
+                    entries = [entry for entry in entries if entry['id'] not in ('register-test', 'environment')]
                 selected = select_id(T(category), entries)
                 definition = next(item for item in entries if item['id'] == selected)
             except Cancelled:

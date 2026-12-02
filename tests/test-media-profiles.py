@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = runpy.run_path(str(ROOT / 'scripts/build-usb.py'))
 STAGE = runpy.run_path(str(ROOT / 'scripts/prepare-shared-usb-tools.py'))
 CLONE = runpy.run_path(str(ROOT / 'scripts/clone-appliance.py'))
-PRODUCER = runpy.run_path(str(ROOT / 'scripts/prepare-update-bundle.py'))
 
 class MediaProfileTests(unittest.TestCase):
     def args(self, profile):
@@ -58,6 +57,28 @@ class MediaProfileTests(unittest.TestCase):
             with patch.object(sys,'argv',argv),self.assertRaises(ValueError):STAGE['main']()
             self.assertEqual((output/'usb-config.json').read_bytes(),before)
 
+    def test_standard_fedora_stages_the_gateway_certificate_tool(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / 'build') as folder:
+            root = Path(folder)
+            cert = root / 'fixture.der'
+            cert.write_bytes(b'synthetic public certificate')
+            source = root / 'source'
+            initrd = source / 'boot/x86_64/loader/initrd'
+            initrd.parent.mkdir(parents=True)
+            initrd.write_bytes(b'synthetic initrd')
+            (source / 'fedora-manifest.json').write_text('{}')
+            fedora = root / 'fedora'
+            argv = ['prepare-shared-usb-tools.py', '--output', str(root / 'config'),
+                    '--fedora-output', str(fedora), '--fedora-source', str(source),
+                    '--certificate', str(cert)]
+            with patch.object(sys, 'argv', argv), patch(
+                    'subprocess.run', return_value=subprocess.CompletedProcess([], 0)):
+                STAGE['main']()
+            tool = 'tools/issue-pair-gateway-certificate.py'
+            self.assertEqual((fedora / tool).read_bytes(),
+                             (ROOT / 'scripts' / Path(tool).name).read_bytes())
+            self.assertIn(tool, json.loads((fedora / 'fedora-manifest.json').read_text())['files'])
+
     def test_bad_certificate_leaves_both_outputs_absent(self):
         with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
             root=Path(folder);cert=root/'fixture.der';cert.write_bytes(b'bad')
@@ -66,22 +87,6 @@ class MediaProfileTests(unittest.TestCase):
             with patch.object(sys,'argv',argv),patch('subprocess.run',side_effect=subprocess.CalledProcessError(1,[])):
                 with self.assertRaises(subprocess.CalledProcessError):STAGE['main']()
             self.assertFalse((root/'config').exists());self.assertFalse((root/'manager').exists())
-
-    def test_loan_contract_cannot_be_confused_with_standard_or_include_tools(self):
-        standard,_,old,oldsha=PRODUCER['contract']()
-        loan,root,layout,sha=PRODUCER['contract']('loan')
-        self.assertNotEqual(sha,oldsha);self.assertNotEqual(layout['id'],old['id'])
-        self.assertEqual(layout['managed_roots'],[])
-        self.assertEqual(layout['managed_exact_paths'],['MEDIA-INFO.txt'])
-        self.assertNotIn('fedora',[p['role'] for p in layout['partitions']])
-        self.assertEqual(layout['partitions'][-1]['number'],4)
-        original=Path('inputs/updater-contract/v1/inputs/production-contract-v1.lock.json')
-        self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(),oldsha)
-        fixture=standard['load'](ROOT/'inputs/updater-contract/v1/tests/fixtures/production-v1/manifest.json')
-        with self.assertRaises(ValueError):loan['check'](fixture,'manifest',root)
-        self.assertFalse(PRODUCER['is_managed']('tools/fleet.ps1',layout))
-        self.assertFalse(PRODUCER['is_managed']('gpu-config/registry.json',layout))
-        self.assertTrue(PRODUCER['is_managed']('MEDIA-INFO.txt',layout))
 
     def test_reuse_rejects_different_release_and_corruption_before_copying(self):
         with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:

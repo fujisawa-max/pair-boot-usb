@@ -102,6 +102,15 @@ def main():
     shutil.copytree(source, fedora,
                     ignore=lambda folder, names: ['mok-cert'] if 'mok-cert' in names else [])
     shutil.copytree(tools, fedora / 'tools')
+    shutil.copy2(ROOT / 'scripts/issue-pair-gateway-certificate.py',
+                 fedora / 'tools/issue-pair-gateway-certificate.py')
+    shutil.copy2(ROOT / 'scripts/manage-pair-gateway-tokens.py',
+                 fedora / 'tools/manage-pair-gateway-tokens.py')
+    shutil.copy2(ROOT / 'scripts/check-pair-gateway-bundle.py', fedora / 'tools/check-pair-gateway-bundle.py')
+    shutil.copy2(ROOT / 'scripts/pair_key_paths.py', fedora / 'tools/pair_key_paths.py')
+    shutil.copy2(ROOT / 'scripts/make-pair-test-credentials.sh',
+                 fedora / 'tools/make-pair-test-credentials.sh')
+    shutil.copy2(ROOT / 'runtime/pair-gateway.py', fedora / 'tools/pair-gateway.py')
     shutil.copy2(output / 'MEDIA-INFO.txt', fedora / 'MEDIA-INFO.txt')
     runpy.run_path(str(ROOT / 'scripts/stage-shared-mok-commands.py'))['stage'](cert, fedora / 'mok-cert')
     runpy.run_path(str(ROOT / 'scripts/stage-gui-tools.py'))['stage'](output, fedora, cert)

@@ -12,7 +12,6 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
-    'updater-tools': ('updater-inspection-tools.json', '.cache/debian/apt/archives'),
     'debian-build': ('debian-build-inputs.json', '.cache/debian/apt/archives'),
     'debian-runtime': ('debian-runtime-inputs.json', '.cache/debian/apt/archives'),
     'build-tools': ('debian-build-tools-inputs.json', '.cache/debian/apt/archives'),
@@ -24,6 +23,7 @@ GROUPS = {
     'firmware': ('firmware-inputs.json', None),
     'fedora': ('fedora-live-input.json', None),
     'fedora-tools': ('fedora-tools-inputs.json', None),
+    'debian-history': ('debian-history-inputs.json', None),
     'public-keys': ('public-keys.json', None),
 }
 PREFIXES = (
@@ -32,11 +32,13 @@ PREFIXES = (
     'https://security.debian.org/debian-security/pool/',
     'https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/',
     'https://github.com/NVIDIA/Personal-AI-Router/releases/download/',
+    'https://raw.githubusercontent.com/NVIDIA/Personal-AI-Router/',
     'https://github.com/ggml-org/llama.cpp/releases/download/',
     'https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/',
     'https://download.nvidia.com/XFree86/Linux-x86_64/610.43.03/',
     'https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Workstation/x86_64/iso/',
     'https://files.pythonhosted.org/packages/',
+    'https://snapshot.debian.org/file/',
     'https://ftp-master.debian.org/keys/',
     'https://fedoraproject.org/fedora.gpg',
 )

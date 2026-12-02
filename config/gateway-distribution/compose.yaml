@@ -1,0 +1,34 @@
+services:
+  pair-distribution:
+    image: "${PAIR_DISTRIBUTION_CADDY_IMAGE:?Set a verified Caddy image reference}"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      PAIR_DISTRIBUTION_HOST: "${PAIR_DISTRIBUTION_HOST:?Set the TLS hostname}"
+      PAIR_DISTRIBUTION_ROOT: /srv/distribution
+      PAIR_DISTRIBUTION_TLS_CERT: /run/distribution-tls/fullchain.pem
+      PAIR_DISTRIBUTION_TLS_KEY: /run/distribution-tls/key.pem
+    ports:
+      - "${PAIR_DISTRIBUTION_BIND:-0.0.0.0}:${PAIR_DISTRIBUTION_PORT:-443}:443/tcp"
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PAIR_DISTRIBUTION_ROOT:?Set the absolute publication directory}"
+        target: /srv/distribution
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PAIR_DISTRIBUTION_TLS_DIR:?Set the absolute TLS directory}"
+        target: /run/distribution-tls
+        read_only: true
+        bind:
+          create_host_path: false

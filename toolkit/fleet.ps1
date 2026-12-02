@@ -292,8 +292,9 @@ if ($Action -in @('Merge','Convert','Name')) {
     Assert-OrdinaryDirectory $hostsDirectory
     foreach ($item in @($registry.records)) {
         $isTest = $null -ne $item.PSObject.Properties['boot_mode'] -and $item.boot_mode -ceq 'no-gpu-test'
-        $targetBdf = if ($isTest) { 'unconfigured' } elseif ($item.gpu_pci_id -cin $UnlockGpuIds) { $item.gpu_bdf } else { "unsupported" }
-        $defaultEntry = if (-not $isTest -and $item.gpu_pci_id -ceq '10de:2504') { '1' } else { '0' }
+        $supportsUnlock = -not $isTest -and $item.gpu_pci_id -cin $UnlockGpuIds
+        $targetBdf = if ($isTest) { 'unconfigured' } elseif ($supportsUnlock) { $item.gpu_bdf } else { 'unsupported' }
+        $defaultEntry = if ($supportsUnlock) { '1' } else { '0' }
         $text = "# GRUB Environment Block`ngpu_targets=$targetBdf`ngpu_default=$defaultEntry`n"
         $text = $text.PadRight(1024, '#')
         Atomic-Write (Join-Path $hostsDirectory ($item.hardware_uuid + '.env')) ($utf8.GetBytes($text))

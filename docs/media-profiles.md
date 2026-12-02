@@ -1,15 +1,15 @@
 # 通常版・貸出版とPC用管理ツール
 
-構築時に `scripts/build-usb.py image --profile standard` または `--profile loan` を指定し、1回につき一方を生成します。既定は通常版です。どちらにも `--update-bundle --update-sequence N` を付けます。構築・署名は [構築手順](build.ja.md) に従ってください。
+構築時に `scripts/build-usb.py image --profile standard` または `--profile loan` を指定し、1回につき一方を生成します。既定は通常版です。構築・署名は [構築手順](build.ja.md) に従ってください。
 
 | 構成 | 通常版 standard | 貸出版 loan |
 | --- | --- | --- |
-| EFI / GPU-MASTER / GPU-LOGS | 64 / 4608 / 256 MiB | 同じ |
+| EFI / GPU-MASTER / GPU-LOGS（1.2.0） | 64 / 5120 / 256 MiB | 同じ |
 | Fedora領域と起動メニュー | 3072 MiB・あり | なし |
 | LOGS上の管理GUI・スクリプト・利用者向け文書 | あり | なし |
 | LOGS上の台帳・起動設定・媒体情報・ログ保存先 | あり | あり |
 | LOGS上のMOK登録用公開証明書と指紋ファイル | あり | なし（署名検証用の証明書はEFIに保持） |
-| 初期イメージサイズ | 約8.39GB | 約5.17GB・8GB USB向け |
+| 1.2.0のイメージサイズ | 約8.93 GB | 約5.71 GB・8 GB USB向け |
 
 貸出版でも実行用root.img・state.img・モデルは登録したNTFS領域へ置きます。USBだけで全保存容量を賄う構成ではありません。初期イメージは未登録です。管理者が通常版で対象PCの登録と必要なMOK登録を済ませ、台帳を貸出版へ配布してください。
 
@@ -20,17 +20,15 @@
 ```sh
 python3 scripts/build-usb.py image --profile standard \
   --output build/usb-standard --appliance-output build/appliance-standard \
-  --tools-output build/config-standard --fedora-output build/fedora-standard \
-  --update-bundle --update-sequence N
+  --tools-output build/config-standard --fedora-output build/fedora-standard
 
 python3 scripts/build-usb.py image --profile loan \
   --reuse-appliance build/appliance-standard \
   --output build/usb-loan --appliance-output build/appliance-loan \
-  --tools-output build/config-loan \
-  --update-bundle --update-sequence M
+  --tools-output build/config-loan
 ```
 
-`N` と `M` は配布系統ごとに増やす整数へ置き換えます。すべて新しい出力先を指定します。通常版・貸出版で完成したrootを別々に再生成して、同じ版に異なるrootを混在させないでください。
+すべて新しい出力先を指定します。通常版・貸出版で完成したrootを別々に再生成して、同じ版に異なるrootを混在させないでください。
 
 ## 管理ツールをPCへコピーする
 
@@ -48,8 +46,6 @@ python3 scripts/build-usb.py image --profile loan \
 
 同名のGPU-LOGSだけで配布先を判断せず、ドライブ文字・容量・媒体種別を確認します。同じイメージの複製はGUIDやUUIDも共有するため、複数USBの同時接続に依存しない運用を基本とします。
 
-## 部分更新
+## USBイメージの更新
 
-通常版には従来の契約1.1の更新束を生成します。貸出版には別ID `pair-loan-gpt512-v1` の契約1.2案を使います。**現行updaterは貸出版の契約に未対応であり、その対応と検証が済むまで貸出版の更新束を適用できません。** イメージ全体を新規USBへ書く用途とは区別してください。
-
-[updaterへの対応依頼](updater/updater-loan-contract-request.md) と [更新束の生成手順](updater/update-bundle.ja.md) を参照してください。通常版と貸出版を部分更新で相互変換することはできません。
+管理PCに台帳をバックアップしてから、対象の版のUSBイメージを書き込み、台帳を再配備します。

@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import shutil
 import os
+import runpy
 from pathlib import Path
 import re
 import stat
@@ -88,17 +90,33 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     lock = json.loads(args.lock.read_text())
-    if lock.get("schema") != 1 or lock.get("version") != "1.0.0":
+    version, commit = lock["version"], lock["source_commit"]
+    if lock.get("schema") != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Unsupported PAIR input lock")
-    if lock.get("url") != "https://github.com/NVIDIA/Personal-AI-Router/releases/download/v1.0.0/service-binaries-linux-x64.zip":
-        raise ValueError("Unexpected PAIR release URL")
-    archive = ROOT / lock["archive_file"]
-    if not archive.resolve().is_relative_to((ROOT / ".cache").resolve()):
-        raise ValueError("PAIR archive must be inside workspace .cache/")
-    verify_archive(archive, lock["sha256"])
-    report = inspect_zip(archive, lock["version"])
+    prefix = f"https://github.com/NVIDIA/Personal-AI-Router/releases/download/v{version}/"
+    expected = {
+        "services": prefix + "service-binaries-linux-x64.zip",
+        "LICENSE": f"https://raw.githubusercontent.com/NVIDIA/Personal-AI-Router/{commit}/LICENSE",
+        "THIRD_PARTY_NOTICES.md": prefix + "THIRD_PARTY_NOTICES.md",
+    }
+    entries = lock["archives"]
+    if len(entries) != len(expected) or {item["name"]: item["url"] for item in entries} != expected:
+        raise ValueError("Unexpected PAIR archive, license or notice URL")
+    cache_path = runpy.run_path(str(ROOT / "scripts/fetch-inputs.py"))["cache_path"]
+    inputs = {}
+    for entry in entries:
+        path = cache_path(ROOT, entry.get("archive_file", entry.get("file")))
+        verify_archive(path, entry["sha256"])
+        inputs[entry["name"]] = path
+    archive = inputs.pop("services")
+    report = inspect_zip(archive, version)
     destination = output_path(args.output)
     extract(archive, destination)
+    notices = destination / "notices"
+    notices.mkdir()
+    for name, path in inputs.items():
+        with path.open("rb") as source, (notices / name).open("xb") as target:
+            shutil.copyfileobj(source, target)
     (destination / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Verified and extracted PAIR {lock['version']} headless binaries: {destination}")
     print("No PAIR binary, installer, or background service was executed.")

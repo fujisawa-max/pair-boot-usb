@@ -1,5 +1,7 @@
 # Build Instructions
 
+> Starting with PAIR BOOT 1.2.0, upgrade both editions by rewriting the USB image and redeploying the registry.
+
 [日本語 (Japanese)](build.ja.md)
 
 These instructions describe how to create a bootable USB image on Linux or WSL2. The build process does not install GPU drivers, a kernel, or a bootloader on the build PC. The tools in this repository do not write to a physical USB drive, so a separate image-writing tool is required.
@@ -68,6 +70,7 @@ The script performs the following steps in order:
 
 1. Download packages, archives, the Fedora ISO, official public keys, and extraction tools according to the source URLs, versions, SHA-256 hashes, and other verification information in `inputs/`, and store them in `.cache/`.
 2. Verify signed Debian/NVIDIA APT metadata using public keys whose fingerprints have been checked, then verify the pinned package versions, SHA hashes, published paths, and other details.
+   For Debian packages that have moved out of the current index, the build also checks the historical indices pinned in `inputs/debian-history-inputs.json`. It verifies the Debian signature and the index hash from `InRelease`, and checks the archive timestamp against the signed publication interval. Current repository indices still undergo their normal freshness checks.
 3. Fetch the specified gpu-unlock commit into `vendor/gpu-unlock`, and check the commit, working tree, and Git objects.
 4. Extract the Debian build sysroot and runtime base separately, then build and validate six unsigned modules for the target kernel in an isolated environment.
 5. Extract NVIDIA, PAIR, llama.cpp, networking components, gzip/public CA certificates, and signed shim/GRUB.
@@ -104,22 +107,18 @@ You do not need to give an agent your private key or passphrase.
 After signing is complete, run:
 
 ```sh
-python scripts/build-usb.py image --update-bundle --update-sequence 1
+python scripts/build-usb.py image
 ```
 
 To use a signed module bundle with a different name:
 
 ```sh
-python scripts/build-usb.py image --signed-modules build/signed-modules-update --update-bundle --update-sequence 1
+python scripts/build-usb.py image --signed-modules build/signed-modules-update
 ```
 
 The script checks consistency between the signed bundle and the original modules, verifies that the payloads are unchanged, and validates the CMS signatures using the selected certificate. It then assembles the GUI, an empty shared registry, MOK management tools, a 6 GiB `root.img`, a 1 GiB `state.img` for the initial state, initramfs, and signed EFI components. The signed bundle, GUI, and MOK tools use the same public certificate.
 
-In this example, flash `build/update-bundles/<version>/standard/sequence-1/images/gpu-linux-usb.img`. The manifest lists the image SHA-256, and the bundle includes validation reports. Validation covers GPT, FAT/ext4 filesystems, initramfs, the state template's SHA hash and initial contents, image contents, and partition readback. Logs are saved as files such as `build/image-01.log`.
-
-With `--update-bundle`, the build also generates `build/update-bundles/<version>/standard/sequence-1/manifest.json`, individual management files, and inspection evidence for partial updates. Start `--update-sequence` at 1 and increase it for subsequent bundles in the same distribution series. To accept an older USB, explicitly select and inspect its previous build artifacts. See [Update bundle generation](updater/update-bundle.md). Applying a bundle requires a compatible updater and a separately trusted LOGS helper. Omit `--update-bundle` if you only need the whole image.
-
-**To partially update an existing USB**, open `pair-boot-usb-updater` on Windows and select the generated bundle’s `images/gpu-linux-usb.img` and the target USB. Keep the bundle directory together, including `manifest.json` and `payload/`. See [Apply a partial update to an existing USB](updater/update-bundle.md#apply-a-partial-update-to-an-existing-usb).
+The output is `build/usb-image/gpu-linux-usb.img`. See `SHA256SUMS` and `shared-media-verification.json` in the same directory for the readback evidence.
 
 For now, user-facing Markdown guides bundled on the USB use Japanese versions. The copies omit `.ja` from filenames and remove language-switch links, and links between guides are rewritten to the bundled filenames. Existing GUI references such as `QUICK-START.md` and `DETAILS.md` are retained. Linked guides are also copied into `GPU-LOGS/tools/` and Fedora's `tools/` directory. Repository originals and third-party license notices are left unchanged.
 
@@ -132,7 +131,7 @@ If you want to use the remaining space for manually distributing models, create 
 To build a new root while preserving previous outputs, advance the project version for distribution and specify fresh output directories:
 
 ```sh
-python scripts/build-usb.py image --update-bundle --update-sequence 2 \
+python scripts/build-usb.py image \
   --appliance-output build/appliance-next \
   --tools-output build/shared-usb-tools-next \
   --fedora-output build/fedora-live-tools-next \
@@ -199,6 +198,8 @@ Verified areas and remaining checks are summarized in [TODO (Japanese)](../TODO.
 
 ## Standard and loan media
 
-See [media profiles and portable management tools (Japanese)](media-profiles.md) for profile selection, shared root reuse, and the PC management package. The loan updater contract is a proposal and requires a compatible updater.
+See [media profiles and portable management tools (Japanese)](media-profiles.md) for profile selection, shared root reuse, and the PC management package.
 
 Version 0.99.1 updates the root with the early kernel-console routing fix. Reuse a verified signing bundle only together with its exact original unsigned inputs and matching pinned sources, build definitions, kernel, and signing identity. NVIDIA embeds build timestamps, so a rebuild can differ even from identical sources. Never bypass that mismatch; if the original inputs are unavailable, the owner must sign the rebuilt modules. Build the 0.99.1 root once and reuse it for both media profiles.
+
+To provide API access with the shared 1.1.0 root, configure the gateway after booting the GPU nodes. [PAIR Gateway configuration and operations guide (Japanese)](pair-usage/pair-gateway-admin-guide.md)

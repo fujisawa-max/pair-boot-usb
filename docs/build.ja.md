@@ -1,5 +1,7 @@
 # 構築手順
 
+> PAIR BOOT 1.2.0以降の更新は、通常版・貸出版ともUSBイメージの書き直しと台帳の再配備で行います。
+
 [English](build.md)
 
 この構築手順によりLinuxまたはWSL2上で、USBから起動するためのイメージファイルを作ります。構築を行うPCにGPUドライバ・kernel・bootloaderをインストールすることはありません。また、ここのツールでは実USBへの書込みは行いませんので別途書き込みツールが必要です。
@@ -66,6 +68,7 @@ python scripts/build-usb.py prepare --plan
 
 1. `inputs/` の取得元URL・バージョン情報・SHA-256などの検証情報に従って、パッケージ、archive、Fedora ISO、公式公開鍵、抽出ツールを取得し `.cache/` へ格納する。
 2. fingerprintを照合した公開鍵で署名付きDebian/NVIDIA APT情報を検証し、固定したパッケージの版・SHA・公開パス等を照合する。
+   現行索引から外れたDebianパッケージは、`inputs/debian-history-inputs.json` に固定した履歴索引でも照合する。Debianの署名と `InRelease` が示す索引のハッシュを検証し、アーカイブ日時が署名対象の公開期間内であることを確認する。現行索引は従来どおり有効期限を検証する。
 3. gpu-unlockの指定されたcommitを `vendor/gpu-unlock` へ取得し、commit・作業ツリー・Gitオブジェクトを検査する。
 4. Debianのビルド用sysrootとruntime baseを別々に展開し、対象kernel用の6つの未署名moduleを隔離環境で構築・検査する。
 5. NVIDIA、PAIR、llama.cpp、ネットワーク、gzip/公開CA、署名済みshim/GRUBを展開する。
@@ -102,22 +105,18 @@ gpu-unlockのソースは指定されたcommit、PAIR/llama.cpp・firmware生成
 署名が終わったら次を実行。
 
 ```sh
-python scripts/build-usb.py image --update-bundle --update-sequence 1
+python scripts/build-usb.py image
 ```
 
 別名の署名束を使う場合：
 
 ```sh
-python scripts/build-usb.py image --signed-modules build/signed-modules-update --update-bundle --update-sequence 1
+python scripts/build-usb.py image --signed-modules build/signed-modules-update
 ```
 
 署名束と元moduleの整合性、payloadの不変、選択した証明書によるCMS署名を検査してから、GUI・空の共有台帳・MOK操作ツール、6GiBのroot.img、初期状態用の1GiBのstate.img、initramfs、署名済みEFIを組み合わせます。同じ公開証明書を署名束とGUI・MOKツールで使用します。
 
-上の例でUSBに書き込むイメージは `build/update-bundles/<version>/standard/sequence-1/images/gpu-linux-usb.img` です。manifestにイメージのSHA-256、更新束の検査レポートに検証結果が入ります。GPT、FAT/ext4、initramfs、状態テンプレートのSHAと初期内容、イメージ内部の内容、パーティションの読戻しを検査します。ログは `build/image-01.log` 等です。
-
-上の `--update-bundle` 指定により、部分更新用の `build/update-bundles/<version>/standard/sequence-1/manifest.json` と管理ファイル・検証記録も生成します。最初の `--update-sequence` は1とし、その後は同じ配布系統で増やします。以前のUSBからの更新に対応させるには、以前の構築物も明示して検査します。[部分更新用manifestの生成](updater/update-bundle.ja.md)を参照してください。適用には対応するupdaterとLOGS加工helperが別途必要です。全体イメージだけが必要な場合は `--update-bundle` を外せます。
-
-**既存のUSBを部分更新する場合**は、Windowsで `pair-boot-usb-updater` を起動し、生成した更新束の `images/gpu-linux-usb.img` と対象USBを選びます。更新束は `manifest.json` や `payload/` を含め、フォルダごと使います。[既存USBに部分更新を適用する手順](updater/update-bundle.ja.md#既存usbに部分更新を適用する)を参照してください。
+書き込み用ファイルは `build/usb-image/gpu-linux-usb.img` です。同じフォルダの `SHA256SUMS` と `shared-media-verification.json` で読み戻し検証の結果を確認できます。
 
 USBに同梱する利用者向けMarkdown手順書は、当面は日本語版を使います。コピー先では`.ja`を外し、日英版の切替リンクを除いて、文書間のリンクも同梱ファイル名へ変更します。GUIから案内する`QUICK-START.md`や`DETAILS.md`等の名前は維持し、リンク先の手順書も一緒に`GPU-LOGS/tools/`とFedoraの`tools/`へ配置します。リポジトリ内の原稿と、第三者のライセンス表示は変更しません。
 
@@ -130,7 +129,7 @@ GPU-MASTERは配布元の領域です。root.imgの論理サイズ6GiBとstate.i
 新しいrootを構築して配布する場合は全体版を進め、既存出力を保持して、すべて新しい出力先を指定します。
 
 ```sh
-python scripts/build-usb.py image --update-bundle --update-sequence 2 \
+python scripts/build-usb.py image \
   --appliance-output build/appliance-next \
   --tools-output build/shared-usb-tools-next \
   --fedora-output build/fedora-live-tools-next \
@@ -200,3 +199,5 @@ boot ABIはinitramfs・root・stateの取り決めです。kernelだけでなく
 通常版／貸出版の選択、同じrootの再利用、PC用管理ツールセットについては[媒体の構成と管理ツール](media-profiles.md)を参照してください。
 
 0.99.1では起動直後のカーネルログ混在修正をrootへ反映します。署名時の元の未署名モジュールと固定ソース・構築定義を保持し、kernel・署名鍵の構成も同じ場合は、照合済みの署名束と元データの組を再利用できます。NVIDIAモジュールはビルド日時の埋込みで同じソースでもハッシュが変わる場合があるため、再ビルド品との不一致を無視して再利用してはいけません。元データを保持していない場合は、利用者が再署名します。rootは0.99.1として一度構築し、両媒体で共有します。
+
+1.1.0の共通rootからPAIRゲートウェイ推論APIを提供する場合は、GPUノードを起動してからエントリーポイントを設定します。[PAIRゲートウェイの設定・運用ガイド](pair-usage/pair-gateway-admin-guide.md)

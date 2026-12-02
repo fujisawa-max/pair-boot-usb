@@ -84,7 +84,7 @@ class ManagementUiTests(unittest.TestCase):
 
     def test_fedora_test_registration_never_requests_gpu_selection(self):
         main = FEDORA['main']
-        selections = iter(('registration', 'register-test', 'embedded'))
+        selections = iter(('debug-settings', 'registration', 'register-test', 'embedded'))
         requests = []
         def select(*_):
             try:
@@ -94,7 +94,7 @@ class ManagementUiTests(unittest.TestCase):
         def invoke(request):
             requests.append(request.copy())
             return {'review_digest': 'a' * 64}
-        replacements = {'select_id': select, 'opened_config': lambda: '/fixture',
+        replacements = {'select_id': select, 'dialog': lambda *_: 'checked', 'opened_config': lambda: '/fixture',
                         'pick_json': lambda *_: '/fixture/candidate.json', 'invoke': invoke,
                         'show': lambda *_: None, 'confirm': lambda *_: None,
                         'gpu_choices': lambda: self.fail('TEST must not request a GPU')}

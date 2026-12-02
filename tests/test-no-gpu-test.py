@@ -159,6 +159,28 @@ class NoGpuTests(unittest.TestCase):
         with self.assertRaises(boot.SafetyError):
             boot.check_boot_mode(boot.cmdline('gpu_root.no_gpu_test=1 gpu_root.shared_registry=1 gpu_unlock.targets=x'), record())
 
+    def test_uki_unlock_requires_shared_root_binding_and_no_legacy_target(self):
+        config = {'gpu_root.uki_root_sha256': 'a' * 64,
+                  'gpu_root.shared_registry': '1', 'gpu_root.uki_unlock': '1'}
+        self.assertTrue(boot.uki_unlock_requested(config))
+        self.assertFalse(boot.uki_unlock_requested({}))
+        for key, value in (('gpu_root.uki_root_sha256', ''), ('gpu_root.shared_registry', '0'),
+                           ('gpu_root.uki_unlock', '0'), ('gpu_root.no_gpu_test', '1'),
+                           ('gpu_unlock.targets', '0000:01:00.0')):
+            with self.subTest(key=key), self.assertRaises(boot.SafetyError):
+                boot.uki_unlock_requested({**config, key: value})
+
+    def test_debug_shell_requires_verified_standard_uki(self):
+        observed = {'dm_verity_root': True, 'secure_boot': True, 'setup_mode': False}
+        allow = boot.standard_debug_allowed
+        self.assertTrue(allow('standard', ['standard'], observed, True))
+        for uki, profiles, stub in (('loan', ['loan'], True), ('standard', ['loan'], True),
+                                    (None, ['standard'], True), ('standard', [], True),
+                                    ('standard', ['standard'], False)):
+            self.assertFalse(allow(uki, profiles, observed, stub))
+        for key in observed:
+            self.assertFalse(allow('standard', ['standard'], {**observed, key: None}, True))
+
     def test_gpu_detection_requires_actual_absence_and_readable_sysfs(self):
         with tempfile.TemporaryDirectory() as folder:
             pci = Path(folder)
@@ -193,7 +215,7 @@ class NoGpuTests(unittest.TestCase):
         hook = ROOT / 'runtime/dracut/95gpu-root/early-unlock.sh'
         shell = ('root=gpu-root; getarg() { echo "$test_flag"; }; '
                  'modprobe() { echo MODULE_ATTEMPT; return 1; }; '
-                 'warn() { :; }; emergency_shell() { exit 23; }; . "$1"')
+                 'warn() { :; }; sleep() { exit 23; }; emergency_shell() { exit 99; }; . "$1"')
         for flag, expected in [('1', 0), ('', 23), ('0', 23)]:
             result = subprocess.run(['sh', '-c', 'test_flag=' + flag + '; ' + shell, 'fixture', str(hook)],
                                     capture_output=True, text=True)

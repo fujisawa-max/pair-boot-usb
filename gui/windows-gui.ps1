@@ -224,6 +224,23 @@ function T([string]$Key) {
     return [string]$translated.Value
 }
 $definitions = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'operations.json') -Raw -Encoding UTF8 | ConvertFrom-Json).windows
+$isManager = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'manager-config.json') -PathType Leaf
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'windows-gateway-credentials.ps1') -PathType Leaf) {
+    . (Join-Path $PSScriptRoot 'windows-gateway-credentials.ps1')
+    $definitions += [pscustomobject]@{
+        id='GatewayCredentials'; category='pc-info'; label='windows.GatewayCredentials'
+        description='windows.GatewayCredentials.description'; fields=@('gateway_keys_root','gateway_cluster_id','gateway_distribution_server_id','gateway_inventory','gateway_dns','gateway_distribution_url','gateway_reuse','gateway_existing','gateway_distribution_ca','gateway_days','gateway_passphrase','gateway_repeat','gateway_destination')
+    }
+    $definitions += [pscustomobject]@{
+        id='GatewayTokens'; category='pc-info'; label='windows.GatewayTokens'
+        description='windows.GatewayTokens.description'; fields=@('token_recipients','token_reserve','token_expiry','gateway_destination')
+    }
+    $definitions += [pscustomobject]@{
+        id='GatewaySign'; category='pc-info'; label='windows.GatewaySign'
+        description='windows.GatewaySign.description'; fields=@('gateway_keys_root','gateway_cluster_id','gateway_dns','gateway_sign_settings','gateway_sign_tokens','gateway_sign_key','gateway_settings_generation','gateway_token_generation','gateway_sign_expiry','gateway_passphrase','gateway_destination')
+    }
+
+}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -241,8 +258,11 @@ $main = [Windows.Forms.TableLayoutPanel]::new(); $main.Dock='Fill'; $main.Column
 [void]$main.RowStyles.Add([Windows.Forms.RowStyle]::new('Absolute',32))
 $main.Padding=[Windows.Forms.Padding]::new(12); $form.Controls.Add($main)
 $tabs=[Windows.Forms.TabControl]::new(); $tabs.Dock='Fill'
-foreach ($category in @('pc-info','registry','diagnostics')) { $tab=[Windows.Forms.TabPage]::new();$tab.Text=T $category;$tab.Tag=$category;[void]$tabs.TabPages.Add($tab) }
-$tabs.SelectedIndex=1
+foreach ($category in @('pc-info','registry')) { $tab=[Windows.Forms.TabPage]::new();$tab.Text=T $category;$tab.Tag=$category;[void]$tabs.TabPages.Add($tab) }
+$tabs.SelectedIndex = if ($isManager) {1} else {0}
+$diagnosticsTab = [Windows.Forms.TabPage]::new()
+$diagnosticsTab.Text = T 'diagnostics'
+$diagnosticsTab.Tag = 'diagnostics'
 $header=[Windows.Forms.TableLayoutPanel]::new();$header.Dock='Fill';$header.ColumnCount=2;$header.RowCount=1
 [void]$header.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Percent',100))
 [void]$header.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Absolute',300))
@@ -276,13 +296,112 @@ function Combo { $c=[Windows.Forms.ComboBox]::new();$c.DropDownStyle='DropDownLi
 function TextBox { return [Windows.Forms.TextBox]::new() }
 $drive=Combo; [void]$drive.Items.Add([pscustomobject]@{Text=(T 'all_volumes');Volume='' }); Field 'drive' $drive
 $folder=TextBox;$folder.Text='GPU-Linux';Field 'folder' $folder
-$usb=Combo;Field 'usb' $usb
+$usb=Combo
+$refreshUsb=[Windows.Forms.Button]::new();$refreshUsb.Text=T 'refresh_usb'
+Field 'usb' $usb $refreshUsb
 $usbStorage=[Windows.Forms.CheckBox]::new();$usbStorage.Text=T 'usb_storage_checkbox';Field 'usb_storage' $usbStorage
 $files=TextBox;$files.ReadOnly=$true;$fileButton=[Windows.Forms.Button]::new();$fileButton.Text=T 'browse';Field 'files' $files $fileButton
 $pcSelector=Combo;$loadButton=[Windows.Forms.Button]::new();$loadButton.Text=T 'load_hosts';Field 'host' $pcSelector $loadButton
 $name=TextBox;$candidateButton=[Windows.Forms.Button]::new();$candidateButton.Text=T 'name_candidate';Field 'name' $name $candidateButton
 $generationControl=[Windows.Forms.NumericUpDown]::new();$generationControl.Minimum=1;$generationControl.Maximum=1000000000;$generationControl.Value=1;Field 'generation' $generationControl
 $output=TextBox;$output.ReadOnly=$true;$outputButton=[Windows.Forms.Button]::new();$outputButton.Text=T 'browse';Field 'output' $output $outputButton
+if (Get-Command New-PairTokens -ErrorAction SilentlyContinue) {
+    $gatewayInventory=TextBox
+    $gatewayInventory.ReadOnly=$true
+    $gatewayInventory.Multiline=$true
+    $gatewayInventory.Height=65
+    $gatewayInventory.ScrollBars='Vertical'
+    $gatewayInventoryButton=[Windows.Forms.Button]::new();$gatewayInventoryButton.Text=T 'browse'
+    Field 'gateway_inventory' $gatewayInventory $gatewayInventoryButton
+    $keysRoot=TextBox;$keysRoot.Text=[string]$env:PAIR_KEYS_ROOT
+    $keysRootButton=[Windows.Forms.Button]::new();$keysRootButton.Text=T 'browse'
+    Field 'gateway_keys_root' $keysRoot $keysRootButton
+    $keysRootButton.Add_Click({Select-PairFolder $keysRoot})
+    $clusterId=TextBox;$clusterId.Text=[string]$env:PAIR_CLUSTER_ID;Field 'gateway_cluster_id' $clusterId
+    $distributionServerId=TextBox;$distributionServerId.Text=[string]$env:PAIR_DISTRIBUTION_SERVER_ID
+    Field 'gateway_distribution_server_id' $distributionServerId
+    $gatewayDns=TextBox;Field 'gateway_dns' $gatewayDns
+    $distributionUrl=TextBox;Field 'gateway_distribution_url' $distributionUrl
+    $reuse= [Windows.Forms.CheckBox]::new();Field 'gateway_reuse' $reuse
+    $existing=TextBox;$existing.ReadOnly=$true
+    $existingButton=[Windows.Forms.Button]::new();$existingButton.Text=T 'browse'
+    Field 'gateway_existing' $existing $existingButton
+    $distributionCa=TextBox
+    $distributionCaButton=[Windows.Forms.Button]::new();$distributionCaButton.Text=T 'browse'
+    Field 'gateway_distribution_ca' $distributionCa $distributionCaButton
+    $gatewayDays=[Windows.Forms.NumericUpDown]::new();$gatewayDays.Minimum=1;$gatewayDays.Maximum=364;$gatewayDays.Value=30
+    Field 'gateway_days' $gatewayDays
+    $gatewayPassphrase=TextBox;$gatewayPassphrase.UseSystemPasswordChar=$true
+    Field 'gateway_passphrase' $gatewayPassphrase
+    $gatewayRepeat=TextBox;$gatewayRepeat.UseSystemPasswordChar=$true
+    Field 'gateway_repeat' $gatewayRepeat
+    $tokenRecipients=TextBox
+    $tokenRecipientsButton=[Windows.Forms.Button]::new();$tokenRecipientsButton.Text=T 'browse'
+    Field 'token_recipients' $tokenRecipients $tokenRecipientsButton
+    $tokenReserve=[Windows.Forms.NumericUpDown]::new();$tokenReserve.Minimum=0;$tokenReserve.Maximum=1000
+    Field 'token_reserve' $tokenReserve
+    $tokenExpiry=TextBox;$tokenExpiry.Text='+7';Field 'token_expiry' $tokenExpiry
+    $gatewayDestination=TextBox
+    $gatewayDestinationButton=[Windows.Forms.Button]::new();$gatewayDestinationButton.Text=T 'browse'
+    Field 'gateway_destination' $gatewayDestination $gatewayDestinationButton
+    $script:GatewayNodes=@()
+    $script:GatewayInventoryPaths=@()
+    $existingButton.Enabled=$false
+    $reuse.Add_CheckedChanged({
+        $existingButton.Enabled=$reuse.Checked
+        $gatewayRepeat.Enabled=-not $reuse.Checked
+        if (-not $reuse.Checked) {$existing.Clear()}
+    })
+    $gatewayInventoryButton.Add_Click({
+        $picker=[Windows.Forms.OpenFileDialog]::new()
+        $picker.Multiselect=$true;$picker.Filter='JSON (*.json)|*.json'
+        try {
+            if ($picker.ShowDialog($form) -eq 'OK') {
+                $nodes=@(Read-GatewayCandidates $picker.FileNames)
+                $script:GatewayInventoryPaths=@($picker.FileNames)
+                $script:GatewayNodes=$nodes
+                $gatewayInventory.Lines=[string[]]$nodes
+            }
+        } catch {Show-Message $_.Exception.Message (T 'failure')}
+        finally {$picker.Dispose()}
+    })
+    $signSettings=TextBox;$signSettings.ReadOnly=$true
+    $signSettingsButton=[Windows.Forms.Button]::new();$signSettingsButton.Text=T 'browse'
+    Field 'gateway_sign_settings' $signSettings $signSettingsButton
+    $signTokens=TextBox;$signTokens.ReadOnly=$true
+    $signTokensButton=[Windows.Forms.Button]::new();$signTokensButton.Text=T 'browse'
+    Field 'gateway_sign_tokens' $signTokens $signTokensButton
+    $signKey=TextBox;$signKey.ReadOnly=$true
+    $signKeyButton=[Windows.Forms.Button]::new();$signKeyButton.Text=T 'browse'
+    Field 'gateway_sign_key' $signKey $signKeyButton
+    $settingsGeneration=[Windows.Forms.NumericUpDown]::new();$settingsGeneration.Minimum=1;$settingsGeneration.Maximum=[int]::MaxValue
+    Field 'gateway_settings_generation' $settingsGeneration
+    $tokenGeneration=[Windows.Forms.NumericUpDown]::new();$tokenGeneration.Minimum=1;$tokenGeneration.Maximum=[int]::MaxValue
+    Field 'gateway_token_generation' $tokenGeneration
+    $signExpiry=TextBox;$signExpiry.Text='+30';Field 'gateway_sign_expiry' $signExpiry
+    foreach ($pickerField in @(
+        @{Button=$distributionCaButton;Control=$distributionCa;Filter='PEM (*.pem)|*.pem'},
+        @{Button=$tokenRecipientsButton;Control=$tokenRecipients;Filter='CSV (*.csv)|*.csv'},
+        @{Button=$signSettingsButton;Control=$signSettings;Filter='JSON (*.json)|*.json'},
+        @{Button=$signTokensButton;Control=$signTokens;Filter='JSON (*.json)|*.json'},
+        @{Button=$signKeyButton;Control=$signKey;Filter='PEM (*.pem)|*.pem'}
+    )) {
+        $button=$pickerField.Button;$control=$pickerField.Control;$filter=$pickerField.Filter
+        $button.Add_Click({
+            $picker=[Windows.Forms.OpenFileDialog]::new()
+            $picker.Filter=$filter
+            try {if ($picker.ShowDialog($form) -eq 'OK') {$control.Text=$picker.FileName}}
+            finally {$picker.Dispose()}
+        }.GetNewClosure())
+    }
+    $existingButton.Add_Click({Select-PairFolder $existing})
+    $gatewayDestinationButton.Add_Click({Select-PairFolder $gatewayDestination})
+}
+function Select-PairFolder($Control) {
+    $picker=[Windows.Forms.FolderBrowserDialog]::new()
+    try {if ($picker.ShowDialog($form) -eq 'OK') {$Control.Text=$picker.SelectedPath}}
+    finally {$picker.Dispose()}
+}
 $buttons=[Windows.Forms.FlowLayoutPanel]::new();$buttons.Dock='Fill'
 $run=[Windows.Forms.Button]::new();$run.Text=T 'run';$run.AutoSize=$true;$buttons.Controls.Add($run)
 $help=[Windows.Forms.Button]::new();$help.Text=T 'help';$help.AutoSize=$true;$buttons.Controls.Add($help);$main.Controls.Add($buttons,0,4)
@@ -292,7 +411,24 @@ $grid=[Windows.Forms.DataGridView]::new();$grid.Dock='Fill';$grid.ReadOnly=$true
 $detail=[Windows.Forms.Button]::new();$detail.Text=T 'details';$detail.AutoSize=$true;$buttons.Controls.Add($detail);$detail.Visible=$false
 $script:LastDiagnostics=''
 $diagnosticsButton=[Windows.Forms.Button]::new();$diagnosticsButton.Text=T 'copy_diagnostics';$diagnosticsButton.AutoSize=$true;$diagnosticsButton.Enabled=$false;$buttons.Controls.Add($diagnosticsButton)
+$diagnosticsButton.Visible = $false
+$showDebug = [Windows.Forms.CheckBox]::new()
+$showDebug.Text = T 'show_debug'
+$showDebug.AutoSize = $true
+$buttons.Controls.Add($showDebug)
 $footer=[Windows.Forms.Label]::new();$footer.Text=T 'copy_details';$footer.Dock='Fill';$main.Controls.Add($footer,0,6)
+$footer.Visible = $false
+$showDebug.Add_CheckedChanged({
+    if ($showDebug.Checked) {
+        $diagnosticsTab.Text = T 'diagnostics'
+        [void]$tabs.TabPages.Add($diagnosticsTab)
+    } else {
+        if ($tabs.SelectedTab -eq $diagnosticsTab) { $tabs.SelectedIndex = 0 }
+        $tabs.TabPages.Remove($diagnosticsTab)
+    }
+    $diagnosticsButton.Visible = $showDebug.Checked
+    $footer.Visible = $showDebug.Checked
+})
 function Update-UiLanguage {
     if (-not $languageSelector.SelectedItem) {return}
     $choice=$languageSelector.SelectedItem.Code
@@ -301,11 +437,18 @@ function Update-UiLanguage {
     try {
         $form.Text=T 'title'
         foreach($tab in $tabs.TabPages){$tab.Text=T $tab.Tag}
-        foreach($key in $script:Rows.Keys){$script:Rows[$key].Items[0].Text=T $key}
+        foreach($key in $script:Rows.Keys){
+            $rowItems=$script:Rows[$key].Items
+            $rowItems[0].Text=T $key
+            if ($rowItems.Count -eq 3 -and $key -in @('gateway_keys_root','gateway_inventory','gateway_existing','gateway_distribution_ca','token_recipients','gateway_destination','gateway_sign_settings','gateway_sign_tokens','gateway_sign_key')) {
+                $rowItems[2].Text=T 'browse'
+            }
+        }
         foreach($button in @($fileButton,$outputButton)){$button.Text=T 'browse'}
+        $refreshUsb.Text=T 'refresh_usb'
         $run.Text=T 'run';$help.Text=T 'help';$detail.Text=T 'details';$footer.Text=T 'copy_details'
         $loadButton.Text=T 'load_hosts';$candidateButton.Text=T 'name_candidate'
-        $usbStorage.Text=T 'usb_storage_checkbox';$diagnosticsButton.Text=T 'copy_diagnostics'
+        $showDebug.Text=T 'show_debug';$usbStorage.Text=T 'usb_storage_checkbox';$diagnosticsButton.Text=T 'copy_diagnostics'
         $drive.Items[0]=[pscustomobject]@{Text=(T 'all_volumes');Volume=''}
         $selected=$actions.SelectedIndex
         for($i=0;$i -lt $actions.Items.Count;$i++) {
@@ -475,7 +618,98 @@ $outputButton.Add_Click({
 $run.Add_Click({
     $script:LastDiagnostics='';$diagnosticsButton.Enabled=$false
     try {
-        $id=[string]$script:Current.id;$needed=@($script:Current.fields)
+        $id=[string]$script:Current.id
+        if ($id -eq 'GatewaySign') {
+            $signingPath=$signKey.Text
+            if (-not $signingPath -and $keysRoot.Text) {
+                $keyDirectory=Get-PairGatewayKeyDirectory $keysRoot.Text $clusterId.Text.Trim() $gatewayDns.Text.Trim()
+                $signingPath=Join-Path $keyDirectory 'distribution-signing-private.pem'
+            }
+            if (-not ($gatewayDns.Text -and $signSettings.Text -and $signTokens.Text -and
+                      $signingPath -and $gatewayPassphrase.Text -and $gatewayDestination.Text)) {throw (T 'required')}
+            $expiresAt = Get-PairTokenExpiry $signExpiry.Text.Trim()
+            $openssl = Get-Command openssl.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            $details = @($gatewayDns.Text.Trim(), $signSettings.Text, $signTokens.Text, $signingPath,
+                         ((T 'gateway_settings_generation')+' '+$settingsGeneration.Value),
+                         ((T 'gateway_token_generation')+' '+$tokenGeneration.Value),
+                         ((T 'gateway_sign_expiry')+' '+$signExpiry.Text), $gatewayDestination.Text, (T 'confirm_question'))
+            if ([Windows.Forms.MessageBox]::Show($form,($details -join "`r`n"),(T 'confirm'),'YesNo','Question','Button2') -ne 'Yes') {return}
+            $secret = $gatewayPassphrase.Text
+            $gatewayPassphrase.Clear()
+            $created = New-PairSignedDistribution -OpenSsl $openssl.Source -Parent $gatewayDestination.Text `
+                -DnsName $gatewayDns.Text.Trim() -Settings $signSettings.Text -Tokens $signTokens.Text `
+                -SigningKey $signingPath -Password $secret -SettingsGeneration $settingsGeneration.Value `
+                -TokenGeneration $tokenGeneration.Value -ExpiresAt $expiresAt
+            Show-Message $created (T 'result')
+            return
+        }
+        if ($id -in @('GatewayCredentials','GatewayTokens')) {
+            $destination=$gatewayDestination.Text
+            if ($id -eq 'GatewayCredentials') {
+                $dns=$gatewayDns.Text.Trim()
+                $existingPath=if ($reuse.Checked) {$existing.Text} else {''}
+                $caPath=$distributionCa.Text
+                $outputName='pair-gateway-credentials'
+                $createKeyDirectory=$false
+                if ($keysRoot.Text) {
+                    $keyDirectory=Get-PairGatewayKeyDirectory $keysRoot.Text $clusterId.Text.Trim() $dns
+                    if (Test-Path -LiteralPath $keyDirectory) {
+                        if (-not $existingPath) {$existingPath=$keyDirectory}
+                    } elseif (-not $reuse.Checked) {
+                        if (-not $destination) {
+                            $destination=Split-Path -Parent $keyDirectory
+                            $outputName=$dns
+                            $createKeyDirectory=$true
+                        } else {
+                            throw 'Clear the output folder to create new keys inside PAIR-keys.'
+                        }
+                    }
+                    $serverId=$distributionServerId.Text.Trim()
+                    if (-not $caPath -and $serverId) {
+                        if ($serverId -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z' -or $serverId.EndsWith('.')) {
+                            throw 'Enter a valid distribution server ID.'
+                        }
+                        $caPath=Join-Path $keysRoot.Text "distribution-servers/$serverId/public/distribution-ca.pem"
+                    }
+                }
+                $nodes=@(Read-GatewayCandidates $script:GatewayInventoryPaths)
+                if (-not $destination -or -not $nodes.Count -or
+                    (($nodes -join ',') -cne ($script:GatewayNodes -join ',')) -or
+                    ($reuse.Checked -and -not $existingPath)) {throw (T 'required')}
+                $url=Get-PairDistributionUrl $distributionUrl.Text
+                $openssl=Get-Command openssl.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+                $secret=$gatewayPassphrase.Text
+                if (-not $secret -or (-not $existingPath -and $secret -cne $gatewayRepeat.Text)) {
+                    throw (T 'gateway_password_mismatch')
+                }
+                $details=@($dns,$url,(($nodes -join ', ')),((T 'gateway_days')+' '+$gatewayDays.Value))
+                if ($existingPath) {$details+=$existingPath}
+                if ($caPath) {$details+=$caPath}
+                $details+=(Join-Path $destination $outputName)
+            } else {
+                if (-not $destination) {throw (T 'required')}
+                $recipients=@(Get-PairTokenRecipients $tokenRecipients.Text ([int]$tokenReserve.Value))
+                $expiresAt=Get-PairTokenExpiry $tokenExpiry.Text.Trim()
+                $details=@(((T 'token_total')+' '+$recipients.Count),$tokenExpiry.Text)
+                if ($tokenRecipients.Text) {$details+=$tokenRecipients.Text}
+            }
+            $details += $gatewayDestination.Text
+            $details += (T 'confirm_question')
+            if ([Windows.Forms.MessageBox]::Show($form,($details -join "`r`n"),(T 'confirm'),'YesNo','Question','Button2') -ne 'Yes') {return}
+            if ($id -eq 'GatewayCredentials') {
+                $gatewayPassphrase.Clear();$gatewayRepeat.Clear()
+                if ($createKeyDirectory) {
+                    if ($destination -notmatch '\A[A-Za-z]:[\\/]') {throw 'Choose a local NTFS PAIR-keys folder to create keys.'}
+                    [void][IO.Directory]::CreateDirectory($destination)
+                }
+                $created=New-WindowsGatewayCredentials -OpenSsl $openssl.Source -Parent $destination -DnsName $dns -Nodes $nodes -Days $gatewayDays.Value -Password $secret -DistributionUrl $url -ExistingDirectory $existingPath -DistributionCa $caPath -OutputName $outputName
+            } else {
+                $created=New-PairTokens $gatewayDestination.Text $recipients $expiresAt
+            }
+            Show-Message $created (T 'result')
+            return
+        }
+        $needed=@($script:Current.fields)
         $selectedDrive=if ($needed -contains 'drive' -and $drive.SelectedItem) {$drive.SelectedItem.Volume} else {''}
         $selectedUsb=if ($needed -contains 'usb' -and $usb.SelectedItem) {$usb.SelectedItem.Volume} else {''}
         $targetFolder=if ($needed -contains 'folder') {$folder.Text} else {''}
@@ -550,21 +784,44 @@ $diagnosticsButton.Add_Click({
 $help.Add_Click({$path=Join-Path $PSScriptRoot ('usage.'+$script:UiLanguage+'.txt');if(-not(Test-Path -LiteralPath $path)){$path=Join-Path $PSScriptRoot 'usage.txt'};Show-Message ([IO.File]::ReadAllText($path)) (T 'help')})
 $languageSelector.Add_SelectedIndexChanged({Update-UiLanguage})
 $tabs.Add_SelectedIndexChanged({Update-Actions});$actions.Add_SelectedIndexChanged({Update-Fields})
-try {
-    foreach ($item in @(Get-Volume | Where-Object {$_.DriveLetter})) {
+function Update-UsbVolumes([object[]]$Volumes) {
+    $hadSelection=$null -ne $usb.SelectedItem
+    $selectedId=if ($hadSelection) {$usb.SelectedItem.Id} else {''}
+    $usb.Items.Clear()
+    foreach ($item in $Volumes) {
+        if (-not $item.DriveLetter -or $item.FileSystem -ne 'FAT32' -or $item.FileSystemLabel -ne 'GPU-LOGS') {continue}
         $letter=[string]$item.DriveLetter+':'
         $label="$letter  $($item.FileSystemLabel)  $([Math]::Round($item.Size/1GB,1)) GiB"
-        if ($item.FileSystem -eq 'NTFS') {[void]$drive.Items.Add([pscustomobject]@{Text=$label;Volume=$letter})}
-        if ($item.FileSystem -eq 'FAT32' -and $item.FileSystemLabel -eq 'GPU-LOGS') {
-            $mediaProfile='unknown'
-            try {
-                $marker=Get-Content -LiteralPath ($letter+'\usb-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($marker.PSObject.Properties['media_profile'] -and $marker.media_profile -in @('standard','loan')) {$mediaProfile=[string]$marker.media_profile}
-            } catch {}
-            [void]$usb.Items.Add([pscustomobject]@{Text=($label+'  ['+$mediaProfile+']');Volume=($letter+'\')})
-        }
+        $mediaProfile='unknown'
+        try {
+            $marker=Get-Content -LiteralPath ($letter+'\usb-config.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+            if ($marker.PSObject.Properties['media_profile'] -and $marker.media_profile -in @('standard','loan')) {$mediaProfile=[string]$marker.media_profile}
+        } catch {}
+        $id=[string]$item.UniqueId
+        $index=$usb.Items.Add([pscustomobject]@{Text=($label+'  ['+$mediaProfile+']');Volume=($letter+'\');Id=$id})
+        if ($selectedId -and $id -eq $selectedId) {$usb.SelectedIndex=$index}
     }
-    if ($drive.Items.Count) {$drive.SelectedIndex=0};if($usb.Items.Count -eq 1){$usb.SelectedIndex=0}
+    if (-not $hadSelection -and $usb.Items.Count -eq 1) {$usb.SelectedIndex=0}
+}
+$refreshUsb.Add_Click({
+    try {
+        Update-UsbVolumes @(Get-Volume -ErrorAction Stop)
+        if ($usb.Items.Count -eq 0) {Show-Message (T 'usb_not_found') (T 'refresh_usb')}
+    } catch {
+        $usb.Items.Clear()
+        Show-Message $_.Exception.Message (T 'failure')
+    }
+})
+try {
+    $volumes=@(Get-Volume -ErrorAction Stop)
+    foreach ($item in $volumes) {
+        if (-not $item.DriveLetter -or $item.FileSystem -ne 'NTFS') {continue}
+        $letter=[string]$item.DriveLetter+':'
+        $label="$letter  $($item.FileSystemLabel)  $([Math]::Round($item.Size/1GB,1)) GiB"
+        [void]$drive.Items.Add([pscustomobject]@{Text=$label;Volume=$letter})
+    }
+    $drive.SelectedIndex=0
+    Update-UsbVolumes $volumes
 } catch {$preview.Text=$_.Exception.Message}
 $form.Add_Resize({$description.MaximumSize=[Drawing.Size]::new([Math]::Max(300,$main.ClientSize.Width-32),0)})
 Update-Actions

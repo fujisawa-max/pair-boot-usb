@@ -12,8 +12,9 @@ $script:UiText=Get-Content -LiteralPath (Join-Path $GuiDirectory 'ui-text.json')
 $script:AutomaticLanguage='en';$script:ChangingLanguage=$false
 function Control {return [pscustomobject]@{Text='';AccessibleName=''}}
 $form=Control;$description=Control;$footer=Control
-$fileButton=Control;$outputButton=Control;$run=Control;$help=Control;$detail=Control
+$fileButton=Control;$outputButton=Control;$refreshUsb=Control;$run=Control;$help=Control;$detail=Control
 $loadButton=Control;$candidateButton=Control;$usbStorage=Control;$diagnosticsButton=Control
+$showDebug=Control
 $script:Rows=@{folder=[pscustomobject]@{Items=@((Control),(Control))}}
 $script:Rows.folder.Items[1].Text='KEEP-FOLDER'
 $tabs=[pscustomobject]@{TabPages=@([pscustomobject]@{Tag='registry';Text=''})}
@@ -30,6 +31,7 @@ foreach($choice in @('ja','en','auto')){
     $expected=if($choice -eq 'auto'){'en'}else{$choice}
     if($script:UiLanguage -ne $expected -or $form.Text -cne $script:UiText.title.$expected){throw 'Language selection failed'}
     if($fileButton.Text -cne $script:UiText.browse.$expected){throw 'Button translation failed'}
+    if($refreshUsb.Text -cne $script:UiText.refresh_usb.$expected){throw 'USB rescan translation failed'}
     if($script:Inputs[0] -ne 'KEEP-REGISTRY.json' -or $script:NameDrafts.fixture -ne 'KEEP-NAME' -or $script:Rows.folder.Items[1].Text -ne 'KEEP-FOLDER'){throw 'Language change lost pending work'}
     if($script:ChangingLanguage){throw 'Language change guard was not reset'}
 }

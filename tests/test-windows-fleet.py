@@ -349,9 +349,14 @@ if ($controls -lt 10) {throw 'GUI initialization was not inspected'}
         fleet.deploy(fleet.load(registry), reference)
         for record in records:
             name = 'gpu-config/hosts/' + record['hardware_uuid'] + '.env'
-            self.assertEqual((usb / name).read_bytes(), (reference / name).read_bytes())
-            if record['gpu_pci_id'] in ('10de:1e04', '10de:2684'):
-                self.assertIn(b'gpu_targets=0000:01:00.0\ngpu_default=0\n', (usb / name).read_bytes())
+            environment = (usb / name).read_bytes()
+            self.assertEqual(environment, (reference / name).read_bytes())
+            if record['gpu_pci_id'] in ('10de:2504', '10de:1e04', '10de:2684'):
+                self.assertIn(b'gpu_targets=0000:01:00.0\ngpu_default=1\n', environment)
+            elif record['gpu_pci_id'] == '10de:2582':
+                self.assertIn(b'gpu_targets=unsupported\ngpu_default=0\n', environment)
+            else:
+                self.assertIn(b'gpu_targets=unconfigured\ngpu_default=0\n', environment)
 
     def test_unknown_schema_is_rejected_while_root_release_differences_are_accepted(self):
         old = self.write('old.json', [host(test=True)], version='0.9.0-shared')

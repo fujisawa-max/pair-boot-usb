@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import runpy
 from pathlib import Path
 import struct
 import subprocess
@@ -199,6 +200,23 @@ def main():
         raise ValueError("Master filesystem release differs from external manifest")
     if "User:     0" not in debug("stat /etc/passwd"):
         raise ValueError("Master root ownership is incorrect")
+    passwd = [line.split(':') for line in debug('cat /etc/passwd').splitlines()]
+    groups = [line.split(':') for line in debug('cat /etc/group').splitlines()]
+    accounts = ['systemd-network']
+    if inside.get('dns_service'):
+        accounts.append('systemd-resolve')
+        alias = debug('stat /etc/systemd/system/dbus-org.freedesktop.resolve1.service')
+        if 'Fast link dest: "/usr/lib/systemd/system/systemd-resolved.service"' not in alias:
+            raise ValueError('Master lacks the systemd-resolved D-Bus alias')
+    for account in accounts:
+        users = [row for row in passwd if row[0] == account]
+        service_groups = [row for row in groups if row[0] == account]
+        if (len(users) != 1 or len(service_groups) != 1 or len(users[0]) != 7
+                or len(service_groups[0]) != 4 or users[0][2] == '0'
+                or users[0][3] != service_groups[0][2] or users[0][-1] != '/usr/sbin/nologin'
+                or sum(row[2] == users[0][2] for row in passwd if len(row) == 7) != 1
+                or sum(row[2] == service_groups[0][2] for row in groups if len(row) == 4) != 1):
+            raise ValueError('Master lacks a dedicated service account: ' + account)
     if "Size: 0" not in debug("stat /etc/machine-id"):
         raise ValueError("Master contains a machine ID")
     if "File not found" not in subprocess.run(["debugfs", "-R", "stat /etc/ssh/ssh_host_ed25519_key", str(master)],
@@ -276,6 +294,29 @@ def main():
                 raise ValueError('Missing configuration FAT driver: ' + module)
         if not args.diagnostic and 'load_env --file=' not in (tree / 'boot/grub/grub.cfg').read_text():
             raise ValueError('Shared registry boot selection missing')
+    integrity_signer = 'usr/lib/pair-boot-integrity-signer.pem'
+    source_root = Path(__file__).resolve().parents[1]
+    integrity_files = ('gpu-linux/boot-integrity.json', 'gpu-linux/boot-integrity.sig')
+    if integrity_signer in entries or 'boot_integrity_signer_sha256' in manifest:
+        if not {integrity_signer, 'usr/lib/boot-integrity.py', 'usr/bin/openssl'} <= entries.keys():
+            raise ValueError('Boot authorization dependencies are missing from initramfs')
+        offset, size = entries['usr/lib/boot-integrity.py']
+        if data[offset:offset+size] != (source_root / 'runtime/boot-integrity.py').read_bytes():
+            raise ValueError('Boot authorization verifier differs from source')
+        offset, size = entries[integrity_signer]
+        integrity = runpy.run_path(str(source_root / 'runtime/boot-integrity.py'))
+        with tempfile.TemporaryDirectory(prefix='pair-master-pinned-signer-') as folder:
+            signer = Path(folder) / 'signer.pem'
+            signer.write_bytes(data[offset:offset+size])
+            verity = []
+            integrity['verify_master'](tree, signer, verity_result=verity)
+        if not verity:
+            raise ValueError('Signed MASTER lacks dm-verity data')
+        if (not any(Path(name).name == 'dmsetup' for name in entries)
+                       or not any('/dm-verity.ko' in name for name in entries)):
+            raise ValueError('Verity dependencies are missing from initramfs')
+    elif any((tree / path).exists() or (tree / path).is_symlink() for path in integrity_files):
+        raise ValueError('Boot authorization files have no embedded release signer')
     runtime_entry = entries["usr/lib/gpu-root.py"]
     controller = data[runtime_entry[0]:runtime_entry[0]+runtime_entry[1]]
     if controller != (Path(__file__).resolve().parents[1] / "runtime/gpu-root.py").read_bytes():
@@ -300,6 +341,7 @@ def main():
     if not any("_ctypes" in path and path.endswith(".so") for path in entries):
         raise ValueError("Python ctypes extension missing")
     menu_text = (tree / "boot/grub/grub.cfg").read_text()
+    signed_uki_menu = 'menuentry "PAIR Unlock / signed UKI"' in menu_text
     kernel_lines = [line.strip() for line in menu_text.splitlines()
                     if line.strip().startswith("linux ")]
     if args.diagnostic:
@@ -325,6 +367,17 @@ def main():
         offset, size = entries["usr/lib/gpu-diagnostic.py"]
         if data[offset:offset+size] != (Path(__file__).resolve().parents[1] / "runtime/gpu-diagnostic.py").read_bytes():
             raise ValueError("Diagnostic collector differs from reviewed source")
+    elif signed_uki_menu:
+        menu = runpy.run_path(str(Path(__file__).with_name('generate-boot-menu.py')))
+        expected = menu['generate'](manifest['usb_data_uuid'], [], shared_registry=True, signed_uki_loan=True)
+        if 'menuentry "Fedora Live / MOK and maintenance"' in menu_text:
+            expected = expected.replace('set timeout=15', 'set timeout=60', 1)
+            expected += menu['generate_fedora_entry']('F044-0107')
+        if menu_text != expected:
+            raise ValueError('Unexpected signed UKI menu')
+        for name in ('pair-normal.efi', 'pair-unlock.efi'):
+            if not (tree / 'boot' / name).is_file():
+                raise ValueError('Missing signed UKI: ' + name)
     else:
         if "set default=1\n" not in menu_text or menu_text.index('menuentry "Normal / baseline"') > menu_text.index('menuentry "gpu-unlock enabled / RTX 20/40 experimental"'):
             raise ValueError("gpu-unlock menu entry is not the default")
@@ -361,8 +414,41 @@ def main():
         pair_unit = debug('cat /usr/lib/systemd/system/gpu-pair.service')
         if 'ExecStart=/usr/bin/python3 /usr/lib/gpu-root/pair-console.py' not in pair_unit:
             raise ValueError('PAIR service does not launch the local menu')
-        if 'KillSignal=SIGHUP' not in debug('cat /usr/lib/systemd/system/gpu-root-console.service'):
+        if inside.get('local_maintenance_console') and 'KillSignal=SIGHUP' not in debug('cat /usr/lib/systemd/system/gpu-root-console.service'):
             raise ValueError('Maintenance console lacks graceful shutdown signal')
+    locked_console = inside.get('console_login_policy') == 'disabled'
+    debug_console = inside.get('local_debug_console') == 'root-shell-tty4-v1'
+    if inside.get('local_debug_console') not in (None, 'root-shell-tty4-v1'):
+        raise ValueError('Unknown local debug console policy')
+    if debug_console:
+        if not locked_console or inside.get('local_maintenance_console') or inside.get('console_layout') != {
+                'logs': '/dev/tty1', 'pair': '/dev/tty3'}:
+            raise ValueError('Debug shell must coexist with locked login policy and isolated diagnostic/PAIR consoles')
+        if 'Type: regular' not in debug('stat /usr/lib/systemd/system/gpu-pair-debug-shell.service'):
+            raise ValueError('Development shell service is missing')
+        shell_unit = debug('cat /usr/lib/systemd/system/gpu-pair-debug-shell.service')
+        if 'ExecStart=/bin/bash --login' not in shell_unit:
+            raise ValueError('Development shell must use the fixed local root shell')
+        if 'ConditionPathExists=/run/gpu-root/standard-debug-shell.json' not in shell_unit:
+            raise ValueError('Development shell requires authenticated standard boot')
+        if 'Fast link dest: "/dev/null"' not in debug('stat /etc/systemd/system/getty@tty4.service'):
+            raise ValueError('TTY4 getty must remain disabled')
+        if 'Type: regular' not in debug('stat /etc/gpu-root/debug-shell-enabled.json'):
+            raise ValueError('Development shell opt-in marker is missing')
+    elif 'Type:' in debug('stat /usr/lib/systemd/system/gpu-pair-debug-shell.service'):
+        raise ValueError('Development shell must not be included unless explicitly enabled')
+    if locked_console or manifest['version'] == '1.1.1':
+        if not locked_console or inside.get('local_maintenance_console'):
+            raise ValueError('Console login policy differs from release')
+        for name in ('gpu-root-console.service', 'getty@.service', 'serial-getty@.service',
+                     'console-getty.service', 'container-getty@.service', 'debug-shell.service',
+                     'emergency.service', 'rescue.service'):
+            if 'Fast link dest: "/dev/null"' not in debug(f'stat /etc/systemd/system/{name}'):
+                raise ValueError('Console login service is not masked: ' + name)
+        required_args = {'rd.shell=0', 'rd.systemd.mask=debug-shell.service'}
+        if any(not required_args.issubset(line.split()) or 'SYSTEMD_SULOGIN_FORCE=1' in line.split()
+               for line in kernel_lines):
+            raise ValueError('Initramfs shell restrictions are missing')
     pair_runtime_checked = False
     if manifest.get('persistent_state'):
         meta = manifest['persistent_state']
@@ -402,9 +488,23 @@ def main():
         for helper in ('boot-banner.py', 'pair-session.py'):
             if 'Type: regular' not in debug('stat /usr/lib/gpu-root/' + helper):
                 raise ValueError('PAIR console helper missing: ' + helper)
+        if inside.get('student_gateway_schema') == 1 or manifest['version'] in ('1.1.0', '1.1.1'):
+            for path in ('/usr/bin/caddy', '/usr/sbin/keepalived', '/usr/sbin/nft',
+                         '/usr/lib/gpu-root/pair-gateway.py', '/usr/lib/systemd/system/gpu-pair-gateway.service'):
+                if 'Type: regular' not in debug('stat ' + path):
+                    raise ValueError('Student gateway component missing: ' + path)
+            for name in ('caddy', 'keepalived', 'nftables'):
+                if 'Fast link dest: "/dev/null"' not in debug(f'stat /etc/systemd/system/{name}.service'):
+                    raise ValueError('Unmanaged gateway service is not masked: ' + name)
+            for path in ('/run/pair-gateway', '/run/pair-gateway-credentials'):
+                if 'Type:' in debug('stat ' + path):
+                    raise ValueError('Student gateway runtime directory in master image')
         if inside.get('console_layout') is not None:
             pair_unit = debug('cat /usr/lib/systemd/system/gpu-pair.service')
-            if (inside['console_layout'] != {'logs': '/dev/tty1', 'maintenance': '/dev/tty2', 'pair': '/dev/tty3'}
+            expected_console = {'logs': '/dev/tty1', 'pair': '/dev/tty3'}
+            if not locked_console:
+                expected_console['maintenance'] = '/dev/tty2'
+            if (inside['console_layout'] != expected_console
                     or 'TTYPath=/dev/tty3' not in pair_unit or 'console-layout.py logs' not in pair_unit
                     or any('console=tty1' not in line for line in kernel_lines)):
                 raise ValueError('PAIR and log consoles are not separated')
@@ -462,9 +562,10 @@ def main():
               "image": inside, "initramfs_entries": len(entries), "required_entries_checked": required,
               "pilot_components_checked": pilot_checked, "pair_runtime_checked": pair_runtime_checked,
               "master_identity_empty": True, "shared_ssh_keys_absent": True,
-              "boot_entries_only_targets_differ": not args.diagnostic and not manifest.get('shared_registry'),
-              "normal_unlock_only_targets_differ": not args.diagnostic,
-              "explicit_no_gpu_test_entry": not args.diagnostic and bool(manifest.get('shared_registry')),
+              "boot_entries_only_targets_differ": not args.diagnostic and not signed_uki_menu and not manifest.get('shared_registry'),
+              "normal_unlock_only_targets_differ": not args.diagnostic and not signed_uki_menu,
+              "explicit_no_gpu_test_entry": not args.diagnostic and not signed_uki_menu and bool(manifest.get('shared_registry')),
+              "signed_uki_menu": signed_uki_menu,
               "read_only_diagnostic": args.diagnostic,
               "uefi_pe_present": True,
               "native_boot_tested": False, "ntfs_mount_and_shutdown_tested": False,

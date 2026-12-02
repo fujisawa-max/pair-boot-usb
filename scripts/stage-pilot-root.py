@@ -14,7 +14,8 @@ DRIVER = "615.71.10"
 BASE = ROOT / "build/appliance-root"
 RUNTIME = ROOT / f"build/nvidia-runtime-{DRIVER}"
 MODULES = ROOT / f"build/nvidia-modules/{DRIVER}/{KERNEL}"
-PAIR = ROOT / "build/pair-v1.0.0-headless"
+PAIR_VERSION = json.loads((ROOT / "inputs/pair-headless-input.json").read_text())["version"]
+PAIR = ROOT / f"build/pair-v{PAIR_VERSION}-headless"
 ENGINE = ROOT / "build/pair-llamacpp-b11146"
 DEBIAN_LOCK = ROOT / "inputs/debian-runtime-inputs.json"
 
@@ -32,7 +33,7 @@ def inspect_inputs():
         raise ValueError("Base Debian appliance root is missing")
     if json.loads((RUNTIME / "gpu-root-nvidia-packages.json").read_text())["driver_version"] != "615.71.10-1":
         raise ValueError("NVIDIA runtime overlay has wrong version")
-    if json.loads((PAIR / "verification.json").read_text())["release"] != "1.0.0":
+    if json.loads((PAIR / "verification.json").read_text())["release"] != PAIR_VERSION:
         raise ValueError("PAIR asset verification is missing or wrong")
     if json.loads((ENGINE / "verification.json").read_text())["engine_version"] != "b11146":
         raise ValueError("llama.cpp asset verification is missing or wrong")
@@ -82,14 +83,15 @@ def main():
         source = RUNTIME / section
         if source.exists():
             shutil.copytree(source, output / section, symlinks=True, dirs_exist_ok=True)
-    shutil.copytree(PAIR, output / "opt/nvpair/bin", symlinks=True)
+    shutil.copytree(PAIR, output / "opt/nvpair/bin", symlinks=True, ignore=shutil.ignore_patterns("notices"))
+    shutil.copytree(PAIR / "notices", output / "usr/share/doc/nvpair")
     shutil.copytree(ENGINE, output / "opt/llama.cpp/bin", symlinks=True)
     destination = output / f"usr/lib/modules/{KERNEL}/updates/dkms"
     destination.mkdir(parents=True, exist_ok=True)
     for name in names:
         shutil.copy2(MODULES / f"{name}.ko", destination / f"{name}.ko")
     info = {"schema": 1, "kernel_release": KERNEL, "nvidia_driver_version": DRIVER,
-            "nvidia_module_flavor": "open", "pair_version": "1.0.0",
+            "nvidia_module_flavor": "open", "pair_version": PAIR_VERSION,
             "llamacpp_version": "b11146", "llamacpp_cuda": "12.8",
             "status": "staged-for-pilot-not-hardware-qualified",
             "pair_engine_registration": "pending per-host pilot validation"}

@@ -6,6 +6,7 @@ Legacy JSON files at the USB root remain selectable.
 The active boot registry remains at gpu-config/registry.json.
 
 Windows
+- After connecting a USB while the manager is open, click Rescan USB next to the USB configuration volume field.
 - PC information: save a registration candidate or a BitLocker observation.
   The NTFS location for root/state and the output JSON location are different.
   A standard candidate already contains a BitLocker observation.

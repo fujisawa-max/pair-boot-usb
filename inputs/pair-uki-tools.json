@@ -1,0 +1,26 @@
+[
+  {
+    "package": "systemd-ukify",
+    "version": "259.9-0ubuntu0.1",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/systemd/systemd-ukify_259.9-0ubuntu0.1_all.deb",
+    "sha256": "3387200d7fa761ebbb350c5973b030a670ae46be1be78971fb3a955023c4c3f0"
+  },
+  {
+    "package": "systemd-boot-efi",
+    "version": "259.9-0ubuntu0.1",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/systemd/systemd-boot-efi_259.9-0ubuntu0.1_amd64.deb",
+    "sha256": "d36e67be760f93c7dbca2e865667d7b235653c1843d83aa7e21d35ace52905e3"
+  },
+  {
+    "package": "python3-pefile",
+    "version": "2024.8.26-2.1",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/p/python-pefile/python3-pefile_2024.8.26-2.1_all.deb",
+    "sha256": "75ec46b516dd136ec66552347ec43cb96fada2358a5fa953c146a9a362d6609e"
+  },
+  {
+    "package": "python3-zstandard",
+    "version": "0.25.0-1build1",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/p/python-zstandard/python3-zstandard_0.25.0-1build1_amd64.deb",
+    "sha256": "35cc703b3eb64f2dd0d8a51860aec8e100b884ecbaa0929995224c581a100106"
+  }
+]

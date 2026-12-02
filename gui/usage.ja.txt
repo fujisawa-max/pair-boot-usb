@@ -6,7 +6,8 @@ PAIR BOOT 管理ツール — 使い方
 起動に使用する台帳本体は引き続きgpu-config/registry.jsonです。
 
 Windows
-・「PC情報の取得」：候補情報またはBitLocker観測を保存します。
+・起動後にUSBを接続したら、「対象USB（GPU-LOGS）」の横の「USBを再検索」を押します。
+・「PC情報・認証情報」：候補情報またはBitLocker観測を保存します。
   root等の保存先NTFSと、取得したJSONの保存先は別です。
   候補JSONには通常のBitLocker観測も含まれます。
 ・「台帳管理」：一覧、回収、マージ、配布、旧形式の変換、PC名の更新。

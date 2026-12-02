@@ -1,0 +1,25 @@
+[Unit]
+Description=PAIR BOOT temporary root shell for development and troubleshooting
+ConditionPathExists=/etc/gpu-root/debug-shell-enabled.json
+ConditionPathExists=/run/gpu-root/standard-debug-shell.json
+After=multi-user.target
+Conflicts=getty@tty4.service
+
+[Service]
+ExecStartPre=/usr/bin/echo PAIR BOOT DEVELOPMENT SHELL - root access - physical access required
+ExecStart=/bin/bash --login
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty4
+TTYReset=yes
+TTYVHangup=yes
+TTYColumns=100
+TTYRows=30
+KillSignal=SIGHUP
+SendSIGHUP=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
