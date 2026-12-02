@@ -106,7 +106,9 @@ flowchart LR
         BG03 <--> BG05
         BG03 <--> BG06
         BG04 <--> BG07
+        BG05 <--> BG07
         BG05 <--> BG08
+        BG06 <--> BG08
         BG06 <--> BG09
         BG07 <--> BG10
         BG08 <--> BG10
@@ -119,13 +121,15 @@ flowchart LR
     BS04["学生ノートPC 04"]
     BS05["学生ノートPC 05"]
     BS06["学生ノートPC 06"]
+    ConfigServer["ゲートウェイ情報配布サーバ"]
 
-    BG10 <-.-> BS01
-    BG10 <-.-> BS02
-    BG10 <-.-> BS03
-    BG10 <-.-> BS04
-    BG10 <-.-> BS05
-    BG10 <-.-> BS06
+    BG10 <-.- BS01
+    BG10 <-.- BS02
+    BG10 <-.- BS03
+    BG10 <-.- BS04
+    BG10 <-.- BS05
+    BG10 <-.- BS06
+    BG10 -. HTTPSで設定・トークン一覧を取得 .-> ConfigServer
 
     classDef gpu fill:#e0edff,stroke:#385f93,color:#142e4d
     classDef student fill:#fff0d6,stroke:#98682e,color:#513413
@@ -135,7 +139,7 @@ flowchart LR
     class BG10 gateway
 ```
 
-実線はクラスタ内のPAIR通信、点線は学生ノートPCとPAIRゲートウェイ間のHTTPS通信を示します。
+実線はクラスタ内のPAIR通信を示します。点線の矢印はHTTPSの要求先を示します。学生ノートPCはGPU 10のゲートウェイに推論を要求し、ゲートウェイは起動時に配布サーバから設定とトークン一覧を取得します。
 
 この例で方式Aを使うと、PAIRのノード一覧にはGPUノード10台と、推論を提供せず利用だけする学生PC6台が表示されます。学生PCが増えるほど、推論を提供するGPUノードを一覧から見分けにくくなります。この運用上の課題を解消するために、方式Bでは学生PCをクラスタの外に置きます。学生はゲートウェイ経由で同じGPUノードのモデルを使え、クラスタのノード一覧はGPUノード10台で構成されます。
 
