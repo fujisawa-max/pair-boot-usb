@@ -6,7 +6,68 @@ A build tool for creating a **USB-bootable Linux environment optimized for LLM i
 
 This tool allows you to safely spin up a dedicated inference node using only the USB drive and a designated storage folder, **without destroying or altering your existing Windows environment**.
 
-Supported RTX 20, 30, and 40 GPUs can also use "Unlock Boot" with `gpu-unlock` 2.0. RTX 20/40 Unlock is experimental upstream. Start with Normal mode and verify operation on your hardware.
+Supported RTX 20, 30, and 40 GPUs can also use "Unlock Boot" with [gpu-unlock 2.0](https://github.com/Zagitta/gpu-unlock). RTX 20/40 Unlock is experimental upstream. Start with Normal mode and verify operation on your hardware.
+
+## PAIR Cluster and Gateway Connections
+
+```mermaid
+---
+config:
+  theme: base
+  themeVariables:
+    edgeLabelBackground: "#ffffff"
+---
+flowchart LR
+    subgraph Cluster["PAIR cluster"]
+        direction LR
+        subgraph LaptopA["Student laptop · Option A"]
+            AppA["VS Code or similar"]
+            A["PAIR"]
+            AppA --> A
+        end
+        subgraph Worker["GPU node"]
+            Q["PAIR"]
+            M2["Inference engine + GPU"]
+        end
+        subgraph Entry["GPU node hosting the gateway"]
+            M1["Inference engine + GPU"]
+            P["PAIR"]
+            G["PAIR Gateway service"]
+        end
+        A <-->|PAIR peer communication| Q
+        Q --> M2
+        Q <-->|PAIR peer communication| P
+        P --> M1
+        P <-->|Inference requests and responses| G
+    end
+
+    subgraph LaptopB["Student laptop · Option B"]
+        AppB["VS Code or similar"]
+    end
+    G <-->|HTTPS + token via shared DNS name| AppB
+
+    UsbWorker["PAIR Boot USB"]
+    UsbEntry["PAIR Boot USB"]
+    UsbWorker -. Boot .-> Worker
+    UsbEntry -. Boot .-> Entry
+
+    classDef direct fill:#e0edff,stroke:#385f93,color:#142e4d
+    classDef gateway fill:#fce4e4,stroke:#a64d4d,color:#542626
+    classDef app fill:#f0f2f5,stroke:#626d7a,color:#222b36
+    classDef inference fill:#fff6cf,stroke:#927622,color:#443711
+    classDef boot fill:#fff0d6,stroke:#98682e,color:#513413
+    class A,P,Q direct
+    class G gateway
+    class AppA,AppB app
+    class M1,M2 inference
+    class UsbWorker,UsbEntry boot
+    style LaptopA fill:#fff5e3,stroke:#98682e,color:#513413
+    style LaptopB fill:#fff5e3,stroke:#98682e,color:#513413
+    style Worker fill:#edf4ff,stroke:#385f93,color:#142e4d
+    style Entry fill:#e5f6f0,stroke:#287464,color:#123f37
+```
+
+Solid lines show inference request and response paths. Dotted lines show how each GPU node boots. [Compare the two connection options (Japanese)](docs/pair-usage/pair-connection-overview.md).
 
 ## Workflow Overview
 

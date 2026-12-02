@@ -9,7 +9,7 @@ PAIRに参加していない利用端末のVS CodeやOpenCodeから、共通DNS�
 - DHCP配布範囲の外でVIPを確保し、運用ネットワークのDNSにある共通名のAレコードをVIPへ向けます。候補の有線インターフェースが同じIPv4サブネットとプレフィックス長を使うようにします。
 - 候補間でVRRPv3のIPv4マルチキャスト（`224.0.0.18`、IPプロトコル112）、VIPの移動、ARP通知が通ることを確認します。同じVLANで使用中のVRIDを避けます。利用端末側からはVIP宛てTCP 443を許可し、候補のVRRP用VLANへのアクセスを管理します。候補側でTCP 443をエントリーポイント専用とします。
 - VRRPの通知が分断されると複数候補がVIPを持つ場合があります。マルチキャストやVIPの移動を保証できないVLANでは設定を有効化せず、ネットワーク管理者と既存のロードバランサーの利用を検討します。
-- 利用端末が信頼するCAから共通DNS名をSANに含む証明書を発行し、秘密鍵は候補ごとに用意します。起動署名用のMOKとは別に管理します。保守コンソールへの物理アクセスを管理できるPCに限り、エントリーポイントを有効化します。
+- 利用端末が信頼するCAから共通DNS名をSANに含む証明書を発行し、秘密鍵は候補ごとに用意します。起動署名用のMOKとは別に管理します。物理アクセスを管理できるPCに限り、エントリーポイントを有効化します。
 
 ## 2. 管理者が候補ノードを設定する
 
@@ -33,7 +33,7 @@ Windowsから、登録済み保存先フォルダの直下（既定では `GPU-L
 - 有線インターフェースが複数条件を満たす場合は、同じフォルダに `pair-gateway-node.json` を配置して `{"interface":"enp1s0"}` のように指定します。候補は物理デバイスを持つ有線インターフェースに限定されます。
 - エントリーポイントを有効にするノードだけに設定と認証情報を配置します。設定ファイルがない場合、無効化した場合、または検証に失敗した場合も、従来のPAIR起動を利用できます。
 
-GPUノードをNormalまたはUnlockで起動した後、管理者が保守コンソールから `/run/pair-gateway-credentials/` に以下の4ファイルを配置します。ディレクトリはroot所有でモード0700、各ファイルはroot所有の通常ファイルで0600とします。管理下の保管先からRAM上へ投入します。
+従来のローカル方式の認証情報は以下の4ファイルで構成します。登録には[対象GPUノードのFedora管理ツールで暗号化する手順](#fedora-guiでの認証情報の作成と暗号化)を使います。新規運用では[設定・トークン一覧のサーバー配布](#設定トークン一覧のサーバー配布)を使用します。
 
 | ファイル | 内容 |
 | --- | --- |
@@ -42,35 +42,7 @@ GPUノードをNormalまたはUnlockで起動した後、管理者が保守コ�
 | `ca.pem` | サーバー証明書を検証するための信頼するCAのPEM |
 | `token.json` | `sha256` と `expires_at` の2項目だけを持つJSON |
 
-### 1.1.6通常版の開発用TTYから別USBを使う
-
-1.1.6通常版の開発用イメージでは `Ctrl`+`Alt`+`F4` でrootシェルを開けます。認証情報を保存したUSBを読み取り専用でマウントし、該当ノード用の4ファイルだけをRAMへコピーできます。`/dev/sdXN` は `lsblk` で確認した実際のパーティションに置き換えます。デバイス名を推測して指定しないでください。
-
-```sh
-lsblk -o NAME,FSTYPE,LABEL,SIZE,MOUNTPOINTS
-mkdir -p /run/pair-credentials-usb
-mount -o ro,nosuid,nodev,noexec /dev/sdXN /run/pair-credentials-usb
-install -d -o root -g root -m 0700 /run/pair-gateway-credentials
-NODE_DIR=/run/pair-credentials-usb/nodes/gpu-a
-for file in fullchain.pem key.pem ca.pem token.json; do
-  install -o root -g root -m 0600 -- "$NODE_DIR/$file" /run/pair-gateway-credentials/
-done
-umount /run/pair-credentials-usb
-```
-
-`gpu-a` は生成時に指定したノード名に置き換えます。4ファイルの内容を画面やログへ表示しないでください。アンマウント後に認証情報USBを取り外し、PAIRを起動します。`pair-gateway.json` と任意の `pair-gateway-node.json` は認証情報USBではなく、GPU-Linux USBの登録済み保存先フォルダに置きます。PAIRの終了または再起動で `/run` の認証情報は消去されるため、次回起動時には再コピーします。貸出版にはこのrootシェルを含めません。
-
 利用者トークンには暗号学的乱数32バイトをパディングなしBase64urlで符号化した43文字を使います。 `sha256` はその43文字のASCIIバイト列を改行なしでSHA-256にかけた、小文字の16進64文字です。 `expires_at` はUTC Unix epoch秒の整数です。候補ノードの時計を合わせ、同じハッシュと期限を配ります。トークン原文は別経路で利用者へ渡し、公開文書、USB、登録済みNTFS保存先、モデルフォルダ、台帳、ログへ記録しません。
-
-### 起動前に認証情報を照合する
-
-対応版の管理者用シェルで、4ファイルを `/run/pair-gateway-credentials/` に配置した後に実行します。
-
-```sh
-python3 /usr/lib/gpu-root/pair-gateway.py credential-preflight
-```
-
-登録済みの共通DNS名に対し、ファイルの所有者と権限、トークン一覧の形式と期限、サーバー証明書と鍵の組み合わせ、CAによる証明書の検証を確認します。ゲートウェイの起動やVIPの取得を行わずに照合できます。照合用の一時コピーはRAM上に作り、終了時に除去します。
 
 ### 試験用の証明書とトークンを生成する
 
@@ -112,7 +84,7 @@ python3 scripts/manage-pair-gateway-tokens.py extend \
 
 `--until` は日本時間の最終日を `YYYY-MM-DD` または `+40` のような日数で指定します。失効には `extend` を `revoke` に替え、`--until` を省きます。最後の1件を失効させる場合は、エントリーポイントを無効化するか、別の有効なトークンを含む設定へ切り替えます。
 
-出力は新規ファイルです。内容を確認し、各エントリーポイント候補で使う `token.json` を更新します。1.1.6では、次の起動時に更新済みのファイルを他の3ファイルとともに `/run/pair-gateway-credentials/` へコピーします。稼働中に反映する場合はRAM上のファイルを差し替えてエントリーポイントサービスを再起動します。延長時は利用者が同じトークンを使えます。
+出力は新規ファイルです。内容を確認し、各エントリーポイント候補で使う `token.json` を更新します。ローカル方式では、他の認証情報とあわせてFedora管理ツールで再暗号化し、再起動して反映します。サーバー配布方式では署名して公開し、ゲートウェイの次回起動時に反映します。延長時は利用者が同じトークンを使えます。
 
 1.1.0用には `--tokens 30` を省略します。その場合は従来の単一トークン形式が生成され、原文は出力先直下の `student-token.txt` に保存されます。複数トークン形式は1.1.1以降で使えます。
 
@@ -135,7 +107,7 @@ python3 scripts/manage-pair-gateway-tokens.py extend \
 
 1. 通常の手順でGPU端末を登録します。登録済み保存先に、既存候補と同じ `pair-gateway.json` を置きます。VIP、共通DNS名、VRID、許可する送信元範囲をそろえます。有線インターフェースの指定が必要なら、追加端末用の `pair-gateway-node.json` を作ります。
 2. 下記の「証明書発行と照合」の手順で、追加端末専用の鍵とCSRを作成します。既存の演習用CAで、既存候補と同じ共通DNS名の証明書を発行し、CSRと照合します。
-3. 追加端末専用の `key.pem` と `fullchain.pem` に、既存候補と同じ `ca.pem` と最新の `token.json` をそろえます。起動後に4ファイルを `/run/pair-gateway-credentials/` に配置し、PAIRを開始します。
+3. 追加端末専用の `key.pem` と `fullchain.pem` に、既存候補と同じ `ca.pem` と最新の `token.json` をそろえます。対象GPUノードのFedora管理ツールで認証情報を暗号化して登録し、PAIRを起動します。
 4. 追加端末でエントリーポイントサービスの状態を確認します。稼働中の担当がVIPを持っている場合は、追加端末は待機します。切り替え試験はサービスへの影響が少ない時間帯に行い、既存担当を正常停止して、利用端末から同じURL・CA・トークンでモデル一覧を取得できることを確認します。
 
 ### 新しいトークンを追加する
@@ -159,14 +131,14 @@ python3 scripts/manage-pair-gateway-tokens.py extend \
 ## 3. PAIRを開始し、利用端末を接続する
 
 1. 管理者は起動メニューからPAIRを開始し、GPUノード同士をペアリングします。エントリーポイントサービスはCaddy経由の未認証拒否と、ローカルのPAIR APIに公開予定のモデルが見えることを確認します。連続2回の成功でVRRPの選出に参加し、連続2回の失敗で離脱します。復旧した候補は稼働中の担当からVIPを奪いません。
-2. エントリーポイントだけが起動しない場合は、管理者が `systemctl status gpu-pair-gateway.service` と `journalctl -u gpu-pair-gateway.service` で状態を確認します。設定値、証明書、時計、有線接続、PAIRのモデル一覧を確認します。PAIR稼働中に設定を適用し直すには `systemctl restart gpu-pair-gateway.service` を実行します。認証情報の更新時は待機側と利用端末を同じ世代へ揃えてから担当を交代します。
+2. エントリーポイントが起動しない場合は、設定値、証明書、時計、有線接続、PAIRのモデル一覧を確認します。設定を適用し直すには、PAIRを終了して起動メニューから再開します。認証情報の更新時は待機側と利用端末を同じ世代へ揃えてから担当を交代します。
 3. 利用者への案内とクライアントの設定は[PAIRゲートウェイ推論APIへの接続ガイド](pair-gateway-client-guide.md)を参照してください。
 
 公開するのは `GET /v1/models` と `POST /v1/chat/completions` です。接続中の推論ストリームが切れたら、切替後に同じURLで再送します。
 
 ## 4. 停止と試験
 
-エントリーポイントだけを停止する場合は、管理者が `systemctl stop gpu-pair-gateway.service` を実行します。PAIRの終了時にもエントリーポイントが停止し、VIPを解放して生成済み設定と認証情報の一時コピーを破棄します。投入元の `/run/pair-gateway-credentials/` は管理者が停止後に回収し、再起動でも消去されます。電源操作とUSBの取り外しは従来のメニューと画面案内に従います。
+PAIRを終了するとエントリーポイントも停止し、VIPを解放して生成済み設定と認証情報の一時コピーを破棄します。電源操作とUSBの取り外しは従来のメニューと画面案内に従います。
 
 導入時は、通常版と貸出版の起動・root更新、GPUノードの参加と再参加、利用端末側からの一覧・テキスト・画像付き推論とストリーミングを確認します。許可外送信元、期限切れトークン、異なるホスト・経路が拒否されることも確認します。担当の正常停止・電源断・リンク断・PAIR停止ごとに切替時間を記録し、復旧後も同じURLで使えることを確認します。利用者20人相当ではテキストと画像を別々に計測し、エントリーポイントのCPU・通信量・同時接続数、最初のトークンまでの時間、失敗率を記録します。
 
@@ -213,28 +185,11 @@ python3 scripts/issue-pair-gateway-certificate.py verify \
 
 手動投入で確認する場合は、照合済みの公開証明書2点、CSRに対応する既存の端末鍵、共通の `token.json` を、上記の手順で起動時のRAM領域に配置します。
 
-### 無人起動の開発試験
-
-無人起動試験版を、Secure Bootを有効にしたまま署名済みNormal UKIで起動します。対象ノードに有効なゲートウェイ設定を置き、初回に管理者が認証情報4ファイルをRAMへ投入します。F4で次を実行すると、認証情報を照合してから、このTPMと現在のPCR 7・11に結び付けた暗号化ファイルを作ります。
-
-```sh
-python3 /usr/lib/gpu-root/pair-tpm-credentials.py enroll 2>&1
-cp -n /run/gpu-root/pair-gateway-v1.cred /run/gpu-root/ntfs/GPU-Linux/
-```
-
-`Created` が表示されてからコピーします。登録先名を変更している場合は `GPU-Linux` を置き換えます。次の起動で、暗号化ファイルをTPMで復号し、rootの指紋、ゲートウェイ設定、証明書とトークン期限を照合してから、認証情報をRAMへ配置します。PAIRが自動開始し、エントリーポイントの準備が整えばVIPの選出に参加します。
-
-```sh
-journalctl -b -u gpu-pair-tpm-credentials.service -u gpu-pair-gateway.service --no-pager 2>&1
-```
-
-`Gateway TPM restore passed` が復号・照合の成功です。TPMが利用できない場合や照合に失敗した場合もPAIR本体は起動します。試験版の固定PCRでは起動要素が変わった後に再登録が必要です。承認済み更新をまたぐ署名付きPCRポリシーは今後の工程です。
-
 ### Fedoraで登録前に4ファイルを照合する
 
 対応する通常版のFedora管理GUIで「持参した認証情報4ファイルを照合」を選び、共通DNS名、管理USB上の対象ノード用フォルダ、管理者が別経路で確認した公開CA証明書を指定します。証明書と端末鍵の組、共通DNS名、CA、トークンの形式と期限を確認します。照合用のファイルはRAM上の専用フォルダに一時配置し、終了時に削除します。
 
-この操作は登録前の照合です。Fedoraから暗号化して登録するには、承認したPAIR UKIの測定値を使うTPMポリシーが必要です。その方式が使えるまでは、上記の開発試験の手順でPAIRを起動して登録します。
+この操作は登録前の照合です。Fedoraから暗号化して登録するには、承認したPAIR UKIの測定値を使うTPMポリシーが必要です。続けて、以下のCLIまたはFedoraの管理GUIで暗号化して登録できます。
 
 #### FedoraでのTPM暗号化の開発用CLI
 
@@ -396,9 +351,9 @@ bash scripts/generate-gateway-distribution-tls.sh /path/to/new-tls pair-config.e
 - PAIR Boot Managerの「配布サーバのCA（任意）」には `public/distribution-ca.pem` を指定します。
 - `ca/ca.key.pem` は暗号化したCA秘密鍵です。管理環境で保管し、サーバーやGPUノードに配布するのは上記の対応するファイルだけです。サーバー証明書の有効期間は365日です。
 
-## 共通の鍵フォルダ
+## PAIR-keys のフォルダ構成
 
-1.1.17の管理ツールでは、管理PCに既存の `PAIR-keys` フォルダを指定できます。複数のクラスタや配布サーバーを管理する場合は、識別子ごとに次のように保管します。
+管理ツールでは、管理PCにある既存の `PAIR-keys` フォルダを指定できます。複数のクラスタや配布サーバーを管理する場合は、識別子ごとに次のように保管します。
 
 ```text
 PAIR-keys/
@@ -408,15 +363,23 @@ PAIR-keys/
     distribution-signing-public.pem
     distribution-signing-private.pem
     nodes/<ノード名>/
+      fullchain.pem
+      key.pem
   distribution-servers/<配布サーバーID>/
-    ca/
+    ca/ca.key.pem
     server/
+      fullchain.pem
+      key.pem
     public/distribution-ca.pem
   tpm-policy/<ポリシーID>/
     pcr-policy-public.pem
     pcr-policy-private.pem
   boot-signing/
+    secure-boot.cert.pem
+    gpu-module-signing.key.pem
 ```
+
+`nodes/<ノード名>/` には、上の2ファイルに加えて、ノード登録に使う公開証明書・配布署名公開鍵・配布設定が入ります。同じ起動イメージを承認するクラスタではPCR署名鍵を共用できます。各版の `tpm2-pcr-signature.json` は、その版の構築フォルダに置きます。
 
 Windowsでは「PAIR-keys 共通フォルダ」と「クラスタID」を入力します。対象の共通DNS名のフォルダがあれば、既存CAと配布公開鍵を読み込みます。ノード追加時は、新しいノードの認証情報を出力する別の保存先を指定し、既存の鍵を保持します。初回発行で鍵とノード別ファイルを共通フォルダ内に作る場合は、保存先の欄を空欄にします。独自CAを使う配布サーバーは、配布サーバーIDを指定すると対応する公開証明書を読み込みます。配布用JSONの署名画面では、秘密鍵の欄を空欄にすると対象ゲートウェイの配布署名鍵を選びます。
 

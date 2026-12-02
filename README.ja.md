@@ -4,7 +4,68 @@
 
 PCに内蔵されたNVIDIA GPUを活用し、USBから起動してLLM推論環境（[PAIR: Personal AI Router](https://github.com/NVIDIA/Personal-AI-Router)）を動かすためのブータブルUSB構築ツールです。既存のWindows環境を壊さず、USBと指定した保存先フォルダのみを利用して安全に推論ノードを立ち上げられます。
 
-対応するRTX 20・30・40シリーズでは、gpu-unlock 2.0による高速化（Unlock起動）も選択できます。RTX 20・40のUnlockは上流でも実験対応です。最初はNormalで起動し、実機での動作を確認してください。
+対応するRTX 20・30・40シリーズでは、[gpu-unlock 2.0](https://github.com/Zagitta/gpu-unlock)による高速化（Unlock起動）も選択できます。RTX 20・40のUnlockは上流でも実験対応です。最初はNormalで起動し、実機での動作を確認してください。
+
+## PAIRクラスタとゲートウェイの接続
+
+```mermaid
+---
+config:
+  theme: base
+  themeVariables:
+    edgeLabelBackground: "#ffffff"
+---
+flowchart LR
+    subgraph Cluster["PAIRクラスタ"]
+        direction LR
+        subgraph LaptopA["学生ノートPC・方式A"]
+            AppA["VS Codeなど"]
+            A["PAIR"]
+            AppA --> A
+        end
+        subgraph Worker["GPUノード"]
+            Q["PAIR"]
+            M2["推論エンジン＋GPU"]
+        end
+        subgraph Entry["ゲートウェイ担当のGPUノード"]
+            M1["推論エンジン＋GPU"]
+            P["PAIR"]
+            G["PAIRゲートウェイサービス"]
+        end
+        A <-->|PAIRノード間通信| Q
+        Q --> M2
+        Q <-->|PAIRノード間通信| P
+        P --> M1
+        P <-->|推論要求・応答| G
+    end
+
+    subgraph LaptopB["学生ノートPC・方式B"]
+        AppB["VS Codeなど"]
+    end
+    G <-->|共通DNS名へHTTPS＋トークン| AppB
+
+    UsbWorker["PAIR Boot USB"]
+    UsbEntry["PAIR Boot USB"]
+    UsbWorker -. 起動 .-> Worker
+    UsbEntry -. 起動 .-> Entry
+
+    classDef direct fill:#e0edff,stroke:#385f93,color:#142e4d
+    classDef gateway fill:#fce4e4,stroke:#a64d4d,color:#542626
+    classDef app fill:#f0f2f5,stroke:#626d7a,color:#222b36
+    classDef inference fill:#fff6cf,stroke:#927622,color:#443711
+    classDef boot fill:#fff0d6,stroke:#98682e,color:#513413
+    class A,P,Q direct
+    class G gateway
+    class AppA,AppB app
+    class M1,M2 inference
+    class UsbWorker,UsbEntry boot
+    style LaptopA fill:#fff5e3,stroke:#98682e,color:#513413
+    style LaptopB fill:#fff5e3,stroke:#98682e,color:#513413
+    style Worker fill:#edf4ff,stroke:#385f93,color:#142e4d
+    style Entry fill:#e5f6f0,stroke:#287464,color:#123f37
+```
+
+実線は推論要求・応答の経路、点線はGPUノードの起動を示します。[2つの接続方式の比較](docs/pair-usage/pair-connection-overview.md)
 
 ---
 
@@ -44,6 +105,7 @@ PAIR BOOTでは Secure Boot の利用が前提となっています。Secure Boo
 - [運用・モデル・終了・回復](docs/user-guide.md)：モデルの配置方法、正常終了・USB取り外し手順、トラブル対応
 - [Windowsでの台帳管理](docs/windows-fleet.md)：複数台のPC登録情報を1台のWindowsでまとめる手順
 * [PAIRゲートウェイの設定・運用ガイド](docs/pair-usage/pair-gateway-admin-guide.md) — GPUノードをエントリーポイント候補に設定し、HTTPSとトークンを管理する手順。
+  * [PAIR-keys のフォルダ構成](docs/pair-usage/pair-gateway-admin-guide.md#pair-keys-のフォルダ構成)
 * [PAIRゲートウェイ推論APIへの接続ガイド](docs/pair-usage/pair-gateway-client-guide.md)
 - [開発ツールからPAIRを利用する準備](docs/pair-usage/pair-client-setup.md)：[VS Code](docs/pair-usage/vscode-pair-parallel-quick-start.md)／[OpenCode](docs/pair-usage/opencode-pair-parallel-quick-start.md)から推論ノードを利用する設定
 - [コンテキスト長の決め方](docs/pair-usage/pair-client-setup.md#コンテキスト長の決め方)：推論ノードでの調整と、VS Code・OpenCodeのトークン上限への換算
