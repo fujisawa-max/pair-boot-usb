@@ -68,6 +68,21 @@ VRAMに合わせた `ctx-size` の調整と、VS Code・OpenCodeの値への換�
 
 複数人が使うクラスタでは、フォルダ名を `PAIR-Code` や `PAIR-Vision` にして[モデルIDを役割名で固定](pair-usage/pair-client-setup.md#モデルidを役割名で固定する)できます。
 
+#### よく使うモデルを起動時にロードする
+
+初回の推論でモデルのロードを待つ時間を減らすには、GPUノードの `llama-presets.ini` で先読みを指定します。たとえばローカルに `PAIR-Code` を配置しているノードでは、既存の `[PAIR-Code]` セクションに次の設定を加え、PAIRを再起動します。
+
+```ini
+[PAIR-Code]
+load-on-startup = true
+sleep-idle-seconds = -1
+```
+
+- `load-on-startup = true` は、llama.cppの起動時にモデルをロードします。
+- `sleep-idle-seconds = -1` は、アイドル時間によるスリープと、それに伴うモデルの解放を無効にします。同梱版の既定値も `-1` です。
+
+同時ロード数の上限に達した状態で別のモデルが要求されると、ルーターは先読みしたモデルも解放できます。特定のモデルを常駐させたい場合は、そのGPUノードのモデルファイルとプリセットを対象モデルだけに絞る運用ができます。起動直後と、しばらく推論を送らなかった後に、対象ノードで `nvidia-smi` のVRAM使用量と、次回のローカル推論で再ロードが起きるかを確認します。[同梱版llama.cppのサーバー仕様](https://github.com/ggml-org/llama.cpp/blob/b11146/tools/server/README.md)・[同時ロード上限での入れ替え処理](https://github.com/ggml-org/llama.cpp/blob/b11146/tools/server/server-models.cpp#L246-L270)
+
 ### USBにroot.imgやModelsを保存する場合
 
 PC本体にC:以外の領域がない場合などは、利用者が用意したUSBのNTFSデータ領域を保存先に指定できます。
