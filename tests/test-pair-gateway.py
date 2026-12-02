@@ -133,6 +133,29 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 parse_metadata(json.dumps({'tokens': invalid}))
 
+    def test_console_distinguishes_starting_standby_vip_and_failure(self):
+        status = API['console_status']
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            command = Mock(return_value=b'active\n')
+            with patch.dict(status.__globals__, {'RUN': run, 'command': command}):
+                self.assertIn('STARTING', status())
+                (run / 'console-endpoint.json').write_text(
+                    json.dumps({'vip': CONFIG['virtual_ipv4'], 'interface': 'enp1s0'}))
+                (run / 'vrrp-state').write_text('backup')
+                self.assertEqual(status(), 'READY - waiting for VIP')
+                (run / 'vrrp-state').write_text('fault')
+                self.assertTrue(status().startswith('NOT READY'))
+                (run / 'vrrp-state').write_text('master')
+                command.side_effect = [b'active', b'[]']
+                self.assertEqual(status(), 'STARTING - assigning VIP')
+                vip = str(ipaddress.IPv4Interface(CONFIG['virtual_ipv4']).ip)
+                addresses = json.dumps([{'addr_info': [{'local': vip}]}]).encode()
+                command.side_effect = [b'active', addresses, b'failed', b'inactive']
+                self.assertEqual(status(), f'ACTIVE - VIP {vip}')
+                self.assertTrue(status().startswith('FAILED'))
+                self.assertEqual(status(), 'STOPPED / NOT CONFIGURED')
+
     def test_generated_configs_limit_routes_and_network_scope(self):
         caddy = API['caddy_config'](CONFIG['dns_name'])
         self.assertIn('strict_sni_host', caddy)

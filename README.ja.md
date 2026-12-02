@@ -44,6 +44,7 @@ PAIR BOOTでは Secure Boot の利用が前提となっています。Secure Boo
 - [運用・モデル・終了・回復](docs/user-guide.md)：モデルの配置方法、正常終了・USB取り外し手順、トラブル対応
 - [Windowsでの台帳管理](docs/windows-fleet.md)：複数台のPC登録情報を1台のWindowsでまとめる手順
 * [PAIRゲートウェイの設定・運用ガイド](docs/pair-usage/pair-gateway-admin-guide.md) — GPUノードをエントリーポイント候補に設定し、HTTPSとトークンを管理する手順。
+  * [PAIR-keys のフォルダ構成](docs/pair-usage/pair-gateway-admin-guide.md#pair-keys-のフォルダ構成)
 * [PAIRゲートウェイ推論APIへの接続ガイド](docs/pair-usage/pair-gateway-client-guide.md)
 - [開発ツールからPAIRを利用する準備](docs/pair-usage/pair-client-setup.md)：[VS Code](docs/pair-usage/vscode-pair-parallel-quick-start.md)／[OpenCode](docs/pair-usage/opencode-pair-parallel-quick-start.md)から推論ノードを利用する設定
 - [コンテキスト長の決め方](docs/pair-usage/pair-client-setup.md#コンテキスト長の決め方)：推論ノードでの調整と、VS Code・OpenCodeのトークン上限への換算
