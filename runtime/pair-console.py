@@ -65,6 +65,21 @@ def usb_status(*, color_only=False, foreground_only=False):
     return message
 
 
+def usb_status_line(width, row):
+    left_width = (width + 1) // 2
+    if row == -1:
+        right_width = width - left_width
+        return '─' * left_width + ('┬' + '─' * (right_width - 1) if right_width else '')
+    lines = (
+        usb_status() if row == 0 else '',
+        'Reinsert the boot USB before rebooting.',
+        'Keep any separate root/Models USB connected until shutdown.',
+    )
+    if width < 120 and row == 2:
+        return 'Keep root/Models USB inserted.'[:left_width].ljust(left_width)
+    return lines[row][:left_width].ljust(left_width)
+
+
 def start_pair():
     # This existing launcher drops UID and groups before executing PAIR.
     return subprocess.run(['/usr/local/bin/gpu-pair'], check=False).returncode
@@ -151,6 +166,12 @@ def menu(notice, source, output, launch=start_pair, power=request_power, wait=wa
 def main():
     if os.geteuid() != 0 or not Path('/run/gpu-root/state.json').is_file():
         sys.exit('Managed GPU Linux root and service privileges are required.')
+    if len(sys.argv) == 4 and sys.argv[1] == '--usb-status-line':
+        width, row = map(int, sys.argv[2:])
+        if not 1 <= width <= 10000 or not -1 <= row <= 2:
+            return 1
+        print(usb_status_line(width, row))
+        return 0
     if sys.argv[1:] in (['--usb-status'], ['--usb-status-color'], ['--usb-status-foreground']):
         print(usb_status(color_only=sys.argv[1] == '--usb-status-color',
                          foreground_only=sys.argv[1] == '--usb-status-foreground'))

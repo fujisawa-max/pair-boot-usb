@@ -354,6 +354,9 @@ vrrp_instance PAIR_STUDENT {{
     priority 100
     advert_int 1
     nopreempt
+    notify_master "/usr/bin/python3 {HELPER} vrrp-status master"
+    notify_backup "/usr/bin/python3 {HELPER} vrrp-status backup"
+    notify_fault "/usr/bin/python3 {HELPER} vrrp-status fault"
     virtual_ipaddress {{
         {cfg['virtual_ipv4']} dev {interface}
     }}
@@ -438,6 +441,45 @@ def terminate(process):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=2)
+
+
+def write_vrrp_status(state):
+    if state not in ('master', 'backup', 'fault'):
+        raise ValueError('Invalid VRRP state')
+    with tempfile.NamedTemporaryFile(mode='w', dir=RUN, prefix='.vrrp-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(state)
+            stream.close()
+            os.replace(temporary, RUN / 'vrrp-state')
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def console_status():
+    unit = command('/usr/bin/systemctl', 'show', '-p', 'ActiveState', '--value',
+                   'gpu-pair-gateway.service').decode('ascii').strip()
+    if unit == 'failed':
+        return 'FAILED - check gateway log'
+    if unit not in ('active', 'activating'):
+        return 'STOPPED / NOT CONFIGURED'
+    try:
+        state = (RUN / 'vrrp-state').read_text()
+        endpoint = parse((RUN / 'console-endpoint.json').read_bytes())
+    except FileNotFoundError:
+        return 'STARTING - waiting for prerequisites'
+    if state == 'backup':
+        return 'READY - waiting for VIP'
+    if state == 'master':
+        addresses = json.loads(command('/usr/sbin/ip', '-j', '-4', 'address', 'show',
+                                       'dev', endpoint['interface']))
+        vip = str(ipaddress.IPv4Interface(endpoint['vip']).ip)
+        if any(addr.get('local') == vip for link in addresses for addr in link.get('addr_info', [])):
+            return f'ACTIVE - VIP {vip}'
+        return 'STARTING - assigning VIP'
+    if state == 'fault':
+        return 'NOT READY - check network / HTTPS / models'
+    return 'STATUS UNAVAILABLE'
 
 
 def cleanup():
@@ -681,6 +723,7 @@ def serve():
         'expires_at': max(entry['expires_at'] for entry in metadata),
         'readiness_model_ids': cfg['readiness_model_ids'],
     }))
+    write_file('console-endpoint.json', json.dumps({'vip': cfg['virtual_ipv4'], 'interface': interface}))
     write_file('Caddyfile', caddy_config(cfg['dns_name']), group=True)
     write_file('keepalived.conf', keepalived_config(cfg, interface))
     write_file('gateway.nft', firewall_config(cfg, interface))
@@ -728,6 +771,12 @@ def serve():
 def main():
     action = sys.argv[1]
     try:
+        if action == 'console-status':
+            print('GATEWAY: ' + console_status())
+            return 0
+        if action == 'vrrp-status':
+            write_vrrp_status(sys.argv[2])
+            return 0
         if action == 'check':
             return 0 if healthy() else 1
         if action == 'cleanup':
@@ -752,6 +801,9 @@ def main():
             raise ValueError('Unknown gateway action')
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, HTTPException,
             subprocess.SubprocessError) as error:
+        if action == 'console-status':
+            print('GATEWAY: STATUS UNAVAILABLE')
+            return 0
         if action != 'check':
             # Configuration, command stderr and request data can contain private values.
             detail = str(error) if type(error) is RuntimeError else type(error).__name__

@@ -66,6 +66,13 @@ class PairConsoleTests(unittest.TestCase):
         self.assertIn('PAIR could not start', output.getvalue())
         self.assertIn('Power request failed', output.getvalue())
 
+    def test_usb_status_lines_fill_only_the_left_half(self):
+        status_line = console['usb_status_line']
+        for width in (80, 120, 121, 160):
+            lines = [status_line(width, row) for row in range(3)]
+            self.assertEqual([len(line) for line in lines], [(width + 1) // 2] * 3)
+            self.assertTrue(lines[1].startswith('Reinsert the boot USB'))
+
     def test_boot_usb_absence_requires_both_block_entries_to_be_gone(self):
         with tempfile.TemporaryDirectory() as folder:
             blocks = Path(folder)
