@@ -1,14 +1,74 @@
 """Exercise the operator CLI only with short-lived, synthetic OpenSSL fixtures."""
+import base64
+import hashlib
+import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/issue-pair-gateway-certificate.py'
 CHECK = ROOT / 'scripts/check-pair-gateway-bundle.py'
+
+
+class GatewayEnrollmentPathsTests(unittest.TestCase):
+    def test_approved_digest_file_and_node_output(self):
+        checker = runpy.run_path(str(CHECK))
+
+        def read_file(directory, name):
+            return (directory / name).read_bytes()
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            digest_file = root / 'approved.sha256'
+            digest = 'a1' * 32
+            for content in (digest, digest.upper() + '  pcr-policy-public.pem\n'):
+                digest_file.write_text(content)
+                self.assertEqual(checker['read_digest'](digest_file, read_file), digest)
+            for content in ('invalid', digest + '\n' + digest):
+                digest_file.write_text(content)
+                with self.assertRaises(ValueError):
+                    checker['read_digest'](digest_file, read_file)
+
+            self.assertEqual(checker['node_output'](root, 'node-1'), root / 'node-1/pair-gateway-v2.cred')
+            with self.assertRaises(ValueError):
+                checker['node_output'](root, '../outside')
+            (root / 'linked-node').symlink_to(root, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                checker['node_output'](root, 'linked-node')
+
+    def test_node_output_creates_private_directory_without_overwriting(self):
+        checker = runpy.run_path(str(CHECK))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            key = root / 'public.pem'
+            key.write_bytes(b'synthetic public key')
+            digest = hashlib.sha256(key.read_bytes()).hexdigest()
+            scratch = root / 'scratch'
+            scratch.mkdir()
+            target = checker['node_output'](root, 'node-1')
+            blob = base64.b64encode(bytes.fromhex('faf7eb9341e3412ca1a436f95a29362f'))
+            with patch.object(Path, 'is_char_device', return_value=True), patch(
+                    'subprocess.run', return_value=subprocess.CompletedProcess([], 0, blob)):
+                def encrypt(expected):
+                    checker['encrypt']({}, 'pair.example', key, expected, target, scratch,
+                                       lambda directory, name: (directory / name).read_bytes(),
+                                       create_node_dir=True)
+
+                with self.assertRaises(ValueError):
+                    encrypt('0' * 64)
+                self.assertFalse(target.parent.exists())
+                encrypt(digest)
+                self.assertEqual(target.read_bytes(), blob)
+                self.assertEqual(os.stat(target.parent).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(target).st_mode & 0o777, 0o600)
+                with self.assertRaises(ValueError):
+                    encrypt(digest)
 
 
 @unittest.skipUnless(shutil.which('openssl'), 'OpenSSL is needed for the synthetic certificate fixture')

@@ -256,7 +256,10 @@ def dispatch(request, password=None):
         with tempfile.TemporaryDirectory(dir=RUN_ROOT) as directory:
             target = Path(directory) / 'pair-gateway-v2.cred'
             args = ['/usr/bin/python3', '-I', str(tool), '--output', str(target)]
-            for name in ('directory', 'dns-name', 'trusted-ca', 'policy-public-key', 'policy-key-sha256'):
+            digests = [name for name in ('policy-key-sha256', 'policy-key-sha256-file') if name in request]
+            if len(digests) != 1:
+                raise ValueError('Choose one approved SHA-256 source')
+            for name in ('directory', 'dns-name', 'trusted-ca', 'policy-public-key', digests[0]):
                 value = request[name]
                 if not isinstance(value, str) or not value or len(value) > 4096:
                     raise ValueError('Invalid credential enrollment input')

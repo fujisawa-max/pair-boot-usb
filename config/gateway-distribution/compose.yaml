@@ -1,6 +1,7 @@
 services:
   pair-distribution:
     image: "${PAIR_DISTRIBUTION_CADDY_IMAGE:?Set a verified Caddy image reference}"
+    restart: unless-stopped
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     environment:
       PAIR_DISTRIBUTION_HOST: "${PAIR_DISTRIBUTION_HOST:?Set the TLS hostname}"

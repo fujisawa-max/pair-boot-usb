@@ -73,13 +73,13 @@ def choose(title, values, help_button=False):
     return dialog('--list', '--title=' + title, '--column=' + T('operation'), '--width=850', '--height=400', *(['--extra-button=' + T('help')] if help_button else []), '--', *values)
 
 
-def choose_combo(title, values):
+def choose_combo(title, values, label="設定USB"):
     if not values or any(any(char in value for char in ('|', '\n', '\r', '\t', '\0')) for value in values):
         raise ValueError('No safe mounted configuration choices available')
-    selected = dialog('--forms', '--title=' + title, '--add-combo=設定USB',
+    selected = dialog('--forms', '--title=' + title, '--add-combo=' + label,
                       '--combo-values=' + '|'.join(values))
     if selected not in values:
-        raise ValueError('Select a configuration USB from the dropdown')
+        raise ValueError(T('required'))
     return selected
 
 
@@ -372,19 +372,36 @@ def gateway_generate(tool, hostname):
     show(T('result'), str(target) + '\n' + result.stdout.strip())
 
 
-def gateway_encrypt(directory, hostname, ca, key=None):
+def gateway_encrypt(directory, hostname, ca, key=None, node=None):
     key = key or dialog('--file-selection', '--title=' + T('gateway_policy_key'))
-    digest = dialog('--entry', '--text=' + T('gateway_policy_digest')).strip().lower()
+    digest_mode = select_id(T('gateway_policy_digest'), [
+        {'id': 'file', 'label': 'gateway_policy_digest_file'},
+        {'id': 'manual', 'label': 'gateway_policy_digest'},
+    ])
+    if digest_mode == 'file':
+        digest = {'policy-key-sha256-file': dialog('--file-selection', '--title=' + T('gateway_policy_digest_file'))}
+    else:
+        digest = {'policy-key-sha256': dialog('--entry', '--text=' + T('gateway_policy_digest')).strip().lower()}
     parent = Path(dialog('--file-selection', '--directory', '--title=' + T('gateway_cred_destination')))
     if not parent.is_absolute() or parent.resolve() != parent or not parent.is_dir():
         raise ValueError(T('required'))
+    if node:
+        parent /= node
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise ValueError(T('gateway_private_directory'))
     output = parent / 'pair-gateway-v2.cred'
     if os.path.lexists(output):
         raise ValueError(T('gateway_cred_exists'))
     confirm(T('confirm'), T('gateway_encrypt') + '\n' + str(output))
     result = invoke({'operation': 'gateway-encrypt', 'directory': directory, 'dns-name': hostname,
-                     'trusted-ca': ca, 'policy-public-key': key, 'policy-key-sha256': digest})
-    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                     'trusted-ca': ca, 'policy-public-key': key, **digest})
+    if node:
+        parent.mkdir(mode=0o700, exist_ok=True)
+    dir_fd = os.open(parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(output.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
     with os.fdopen(fd, 'w', encoding='ascii') as stream:
         stream.write(result['encrypted'])
     show(T('result'), str(output))
@@ -418,13 +435,38 @@ def gateway_enrollment(tool):
                 '--file-selection', '--directory', '--title=' + T('gateway_keys_root'))
             cluster = os.environ.get('PAIR_CLUSTER_ID') or dialog(
                 '--entry', '--text=' + T('gateway_cluster_id'))
-            ca = str(paths['gateway_dir'](root, cluster, hostname) / 'ca.pem')
+            gateway_directory = paths['gateway_dir'](root, cluster, hostname)
+            ca = str(gateway_directory / 'ca.pem')
     if action in ('bundle', 'encrypt'):
-        directory = dialog('--file-selection', '--directory', '--title=' + T('gateway_bundle_directory'))
+        node = None
+        if root:
+            nodes = gateway_directory / 'nodes'
+            if nodes.is_symlink() or not nodes.is_dir():
+                raise ValueError(T('gateway_nodes_directory_missing'))
+            names = []
+            for entry in nodes.iterdir():
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                try:
+                    names.append(paths['component'](entry.name))
+                except ValueError:
+                    continue
+            manual = T('gateway_enter_node')
+            selected = choose_combo(T('gateway'), [*sorted(names, key=str.casefold), manual],
+                                    label=T('gateway_select_node')) if names else manual
+            if selected == manual:
+                selected = dialog('--entry', '--text=' + manual).strip()
+            node = paths['component'](selected)
+            node_directory = nodes / node
+            if node_directory.is_symlink() or not node_directory.is_dir():
+                raise ValueError(T('gateway_nodes_directory_missing'))
+            directory = str(node_directory)
+        else:
+            directory = dialog('--file-selection', '--directory', '--title=' + T('gateway_bundle_directory'))
         ca = ca or dialog('--file-selection', '--title=' + T('gateway_trusted_ca'))
         if action == 'encrypt':
             key = str(paths['policy_public'](root, os.environ.get('PAIR_TPM_POLICY_ID', 'pair-boot'))) if root else None
-            gateway_encrypt(directory, hostname, ca, key)
+            gateway_encrypt(directory, hostname, ca, key, node)
             return
         with busy():
             result = subprocess.run([sys.executable, str(bundle_tool), '--directory', directory,

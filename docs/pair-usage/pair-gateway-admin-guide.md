@@ -191,7 +191,7 @@ python3 scripts/issue-pair-gateway-certificate.py verify \
 
 この操作は登録前の照合です。Fedoraから暗号化して登録するには、承認したPAIR UKIの測定値を使うTPMポリシーが必要です。続けて、以下のCLIまたはFedoraの管理GUIで暗号化して登録できます。
 
-#### FedoraでのTPM暗号化の開発用CLI
+#### FedoraでのTPM暗号化CLI
 
 PAIR BOOTのイメージを作成する側から、PCR承認用の公開鍵と、その公開鍵ファイルの確認済みSHA-256を受け取ります。対象GPU端末のFedoraで、TPMへアクセスできる管理者が実行します。
 
@@ -204,9 +204,23 @@ python3 /run/initramfs/live/tools/check-pair-gateway-bundle.py \
   --output /path/to/new-output/pair-gateway-v2.cred
 ```
 
-Fedora側で対象TPMと署名付きPCR 11ポリシーに結び付けた暗号化ファイルを生成します。出力先は新規ファイルです。1.1.10で使う固定PCR形式とは別の開発形式です。実際に使うには、承認済みPAIR UKI向けのPCR署名と、PAIR側の復号処理を組み込んだ試験イメージが必要です。
+Fedora側で対象TPMと署名付きPCR 11ポリシーに結び付けた暗号化ファイルを生成します。出力先には新規ファイルを指定します。
+
+1.2.2通常版 r2では、共通鍵フォルダを使う場合はノード名で入力先を指定できます。承認済みSHA-256は、管理側で事前に用意した1行の `sha256sum` 出力ファイルでも指定できます。
+
+```bash
+sudo python3 /run/initramfs/live/tools/check-pair-gateway-bundle.py \
+  --keys-root "$PAIR_KEYS_ROOT" --cluster "$PAIR_CLUSTER_ID" \
+  --dns-name "$GATEWAY_DNS_NAME" --node "$NODE_NAME" \
+  --policy-key-sha256-file "$APPROVED_SHA256_FILE" \
+  --output-root "$OUTPUT_ROOT"
+```
+
+入力先は `PAIR_KEYS_ROOT/clusters/<クラスタID>/gateways/<共通DNS名>/nodes/<ノード名>/` です。事前に作成した出力ルートの下に `<ノード名>/pair-gateway-v2.cred` を生成します。新規ノードディレクトリは `0700`、認証情報ファイルは `0600` を指定して作成します。FATなどではマウント設定が表示上の権限を決めます。出力が管理用USBの場合は、生成したファイルを対象端末の登録済み `GPU-Linux` に配置します。
 
 ### Fedora GUIでの認証情報の作成と暗号化
+
+通常版 r2の照合・暗号化画面で「PAIR-keys 共通フォルダ」を使う場合は、ノードをプルダウンから選ぶか、ノード名を直接入力します。暗号化では承認済みSHA-256の入力とファイル選択ができ、共通の出力ルートを選ぶと、CLIと同じノード別パスに生成します。CAとノードファイルを個別に用意する場合は、従来のフォルダ指定も使えます。
 
 1. 管理用PCでFedora管理GUIの端末登録を開き、「新しいCAとノード別の認証情報を生成」を選びます。共通DNS名、GPUノード名、トークン件数・期限、ノード証明書の有効日数を入力します。管理者だけがアクセスできる保存先を選び、CA鍵のパスフレーズを設定します。
 2. 生成した `pair-gateway-credentials/nodes/<ノード名>/` の4ファイルを管理用USBで対象GPU端末へ運びます。CAの秘密鍵と利用者へ配布するトークン原文は管理用PCで管理します。すでにCAを運用している場合は、発行方法で「既存CAとtoken.jsonを使って発行」を選びます。
