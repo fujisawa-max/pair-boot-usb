@@ -5,6 +5,7 @@
 /.local/
 /.aws/
 /.codex/
+/.codex-attachments/
 /.agents/
 /signing/
 .env

@@ -1,8 +1,8 @@
-# pair-boot-usb
+# PAIR Boot USB with PAIR Gateway
 
 [日本語 (Japanese)](README.ja.md)
 
-A build tool for creating a **USB-bootable Linux environment optimized for LLM inference ([PAIR: Personal AI Router](https://github.com/NVIDIA/Personal-AI-Router))**, leveraging the power of local NVIDIA GPUs.
+PAIR Boot USB creates a **USB-bootable Linux environment for LLM inference on local NVIDIA GPUs** using [NVIDIA PAIR (Personal AI Router)](https://github.com/NVIDIA/Personal-AI-Router). With PAIR Gateway, users can access inference over authenticated HTTPS without joining the PAIR cluster.
 
 This tool allows you to safely spin up a dedicated inference node using only the USB drive and a designated storage folder, **without destroying or altering your existing Windows environment**.
 

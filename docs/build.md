@@ -4,7 +4,7 @@
 
 [日本語 (Japanese)](build.ja.md)
 
-These instructions describe how to create a bootable USB image on Linux or WSL2. The build process does not install GPU drivers, a kernel, or a bootloader on the build PC. The tools in this repository do not write to a physical USB drive, so a separate image-writing tool is required.
+These instructions cover building a USB image for PAIR Boot USB with PAIR Gateway on Linux or WSL2. The build process does not install GPU drivers, a kernel, or a bootloader on the build PC. The tools in this repository do not write to a physical USB drive, so a separate image-writing tool is required.
 
 Start the build process by running `scripts/build-usb.py prepare`. The `prepare` argument downloads and verifies external inputs, builds the unsigned modules, and prepares working files. After you sign the six GPU driver modules, run `scripts/build-usb.py` with the `image` argument to build and validate the image. Follow the steps below, starting with environment setup.
 

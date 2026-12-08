@@ -2,7 +2,7 @@
 
 [English](quick-start.md)
 
-作成したブータブルUSBを使って、対象PCでPAIR BOOTを起動するまでの手順です。イメージの構築は [build.ja.md](build.ja.md) を参照してください。
+対象PCを PAIR Boot USB（ゲートウェイ対応）で起動するまでの手順です。イメージの構築は [build.ja.md](build.ja.md) を参照してください。
 
 ここでは、PC本体のNTFS領域を保存先にする基本の使い方を説明します。USBを保存先にする場合は、[USBにroot.imgやModelsを保存する場合](user-guide.md#usbにrootimgやmodelsを保存する場合)を参照してください。
 

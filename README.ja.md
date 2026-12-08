@@ -1,8 +1,8 @@
-# pair-boot-usb
+# PAIR Boot USB（ゲートウェイ対応）
 
 [English](README.md)
 
-PCに内蔵されたNVIDIA GPUを活用し、USBから起動してLLM推論環境（[PAIR: Personal AI Router](https://github.com/NVIDIA/Personal-AI-Router)）を動かすためのブータブルUSB構築ツールです。既存のWindows環境を壊さず、USBと指定した保存先フォルダのみを利用して安全に推論ノードを立ち上げられます。
+PAIR Boot USBは、[NVIDIA PAIR（Personal AI Router）](https://github.com/NVIDIA/Personal-AI-Router) を使い、NVIDIA GPU搭載PCをUSBから起動してLLM推論ノードにするための構築ツールです。PAIRゲートウェイを設定すると、クラスタ外の端末から認証付きHTTPSで推論を利用できます。既存のWindows環境を壊さず、USBと指定した保存先フォルダのみを利用して安全に推論ノードを立ち上げられます。
 
 対応するRTX 20・30・40シリーズでは、[gpu-unlock 2.0](https://github.com/Zagitta/gpu-unlock)による高速化（Unlock起動）も選択できます。RTX 20・40のUnlockは上流でも実験対応です。最初はNormalで起動し、実機での動作を確認してください。
 

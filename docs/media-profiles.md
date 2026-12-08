@@ -1,6 +1,6 @@
 # 通常版・貸出版とPC用管理ツール
 
-構築時に `scripts/build-usb.py image --profile standard` または `--profile loan` を指定し、1回につき一方を生成します。既定は通常版です。構築・署名は [構築手順](build.ja.md) に従ってください。
+PAIR Boot USB（ゲートウェイ対応）の構築時に `scripts/build-usb.py image --profile standard` または `--profile loan` を指定し、1回につき一方を生成します。既定は通常版です。構築・署名は [構築手順](build.ja.md) に従ってください。
 
 | 構成 | 通常版 standard | 貸出版 loan |
 | --- | --- | --- |

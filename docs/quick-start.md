@@ -2,7 +2,7 @@
 
 [日本語 (Japanese)](quick-start.ja.md)
 
-This guide explains how to start PAIR BOOT on a target PC using the bootable USB drive you created. For image build instructions, see [build.md](build.md).
+This guide explains how to use PAIR Boot USB with PAIR Gateway to boot a target PC. For image build instructions, see [build.md](build.md).
 
 This guide covers the basic setup using an NTFS partition on the PC's internal drive for storage. To use a USB drive for storage, see [Storing root.img and Models on a USB Drive (Japanese)](user-guide.md#usbにrootimgやmodelsを保存する場合).
 
