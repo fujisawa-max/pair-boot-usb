@@ -12,7 +12,11 @@ RuntimeDirectory=pair-gateway
 RuntimeDirectoryMode=0750
 UMask=0077
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/python3 /usr/lib/gpu-root/pair-gateway.py retry-delay
 ExecStart=/usr/bin/python3 /usr/lib/gpu-root/pair-gateway.py serve
 ExecStopPost=/usr/bin/python3 /usr/lib/gpu-root/pair-gateway.py cleanup
+Restart=on-failure
+RestartSec=1s
+TimeoutStartSec=130s
 KillMode=mixed
 TimeoutStopSec=20

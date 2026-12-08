@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import random
 import re
 import signal
 import socket
@@ -40,6 +41,7 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,14}', re.ASCII)
 DNS = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'
                  r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?', re.ASCII)
 TOKEN = re.compile(r'Bearer ([A-Za-z0-9_-]{43})', re.ASCII)
+READINESS_GRACE = 90
 
 
 def unique_object(pairs):
@@ -141,6 +143,10 @@ def node_interface(data):
     return value['interface']
 
 
+class GatewayFailure(RuntimeError):
+    """A fixed, operator-facing message with no server data."""
+
+
 class InterfaceNotReady(ValueError):
     pass
 
@@ -183,7 +189,7 @@ def wait_for_interface(vip, requested, stopped, timeout=30):
         except InterfaceNotReady:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RuntimeError('No eligible wired IPv4 interface after waiting for network')
+                raise GatewayFailure('No eligible wired IPv4 interface')
             stopped.wait(min(1, remaining))
     return None
 
@@ -373,11 +379,13 @@ class AuthHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def do_GET(self):
-        metadata = self.server.metadata
+        metadata, expires = self.server.token_state
         if self.path.partition('?')[0] != '/verify':
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        valid = authorized(self.headers.get_all('Authorization', []), metadata, time.time())
+        now = time.time()
+        valid = (expires is None or now < expires) and authorized(
+            self.headers.get_all('Authorization', []), metadata, now)
         self.send_response(HTTPStatus.NO_CONTENT if valid else HTTPStatus.UNAUTHORIZED)
         if not valid:
             self.send_header('WWW-Authenticate', 'Bearer')
@@ -456,26 +464,94 @@ def write_vrrp_status(state):
             temporary.unlink(missing_ok=True)
 
 
+def distribution_failure(error, phase):
+    if isinstance(error, GatewayFailure):
+        return error
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return GatewayFailure('Server TLS certificate rejected')
+    if isinstance(error, ssl.SSLError):
+        return GatewayFailure('Distribution TLS failed')
+    if phase == 'route':
+        return GatewayFailure('Distribution DNS or route failed')
+    if phase == 'download':
+        if isinstance(error, (OSError, HTTPException)):
+            return GatewayFailure('Distribution server unreachable')
+        return GatewayFailure('Distribution download rejected')
+    return GatewayFailure('Signed distribution data rejected')
+
+
+def retry_failures():
+    try:
+        return min(5, max(0, int((BOOT / 'gateway-retry-count').read_text())))
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def retry_delay(failures):
+    if failures == 0:
+        return 0
+    limit = min(120, 10 * 2 ** (failures - 1))
+    # systemd already waits one second before running ExecStartPre.
+    return random.randint(limit // 2, limit) - 1
+
+
+def owns_vip(interface, vip):
+    addresses = json.loads(command('/usr/sbin/ip', '-j', '-4', 'address', 'show', 'dev', interface))
+    address = str(ipaddress.IPv4Interface(vip).ip)
+    return any(addr.get('local') == address for link in addresses for addr in link.get('addr_info', []))
+
+
+def check_vrrp_readiness(interface, vip, last_ready, now):
+    try:
+        state = (RUN / 'vrrp-state').read_text()
+    except FileNotFoundError:
+        state = ''
+    if state == 'backup' or (state == 'master' and owns_vip(interface, vip)):
+        (BOOT / 'gateway-retry-count').unlink(missing_ok=True)
+        return now
+    if now - last_ready >= READINESS_GRACE:
+        if state == 'master':
+            raise GatewayFailure('Could not acquire VIP')
+        raise GatewayFailure('Gateway health checks failed')
+    return last_ready
+
+
 def console_status():
     unit = command('/usr/bin/systemctl', 'show', '-p', 'ActiveState', '--value',
                    'gpu-pair-gateway.service').decode('ascii').strip()
-    if unit == 'failed':
-        return 'FAILED - check gateway log'
+    if unit == 'activating' and retry_failures():
+        try:
+            reason = (BOOT / 'gateway-failure').read_text()
+        except FileNotFoundError:
+            reason = 'check gateway log'
+        try:
+            deadline = int((RUN / 'retry-deadline').read_text())
+        except FileNotFoundError:
+            return 'RETRYING - ' + reason
+        remaining = max(0, deadline - int(time.monotonic()))
+        return f'RETRY in {remaining}s - {reason}'
+    if unit in ('failed', 'inactive'):
+        try:
+            reason = (BOOT / 'gateway-failure').read_text()
+        except FileNotFoundError:
+            if unit == 'failed':
+                return 'FAILED - check gateway log'
+        else:
+            return 'FAILED - ' + reason
     if unit not in ('active', 'activating'):
         return 'STOPPED / NOT CONFIGURED'
     try:
         state = (RUN / 'vrrp-state').read_text()
         endpoint = parse((RUN / 'console-endpoint.json').read_bytes())
     except FileNotFoundError:
+        if retry_failures():
+            return 'RETRYING - starting gateway'
         return 'STARTING - waiting for prerequisites'
     if state == 'backup':
         return 'READY - waiting for VIP'
     if state == 'master':
-        addresses = json.loads(command('/usr/sbin/ip', '-j', '-4', 'address', 'show',
-                                       'dev', endpoint['interface']))
-        vip = str(ipaddress.IPv4Interface(endpoint['vip']).ip)
-        if any(addr.get('local') == vip for link in addresses for addr in link.get('addr_info', [])):
-            return f'ACTIVE - VIP {vip}'
+        if owns_vip(endpoint['interface'], endpoint['vip']):
+            return f"ACTIVE - VIP {ipaddress.IPv4Interface(endpoint['vip']).ip}"
         return 'STARTING - assigning VIP'
     if state == 'fault':
         return 'NOT READY - check network / HTTPS / models'
@@ -535,7 +611,7 @@ def download_distribution(base, dns, name, context):
                            headers={'Accept': 'application/json'})
         response = connection.getresponse()
         if response.status != HTTPStatus.OK:
-            raise ValueError('Distribution HTTP status')
+            raise GatewayFailure(f'Distribution server HTTP {response.status:d}')
         # Bound the duration even if a peer keeps sending very slowly.
         deadline = time.monotonic() + 8
         data = bytearray()
@@ -604,14 +680,42 @@ def wait_for_distribution_route(host, stopped, timeout=30):
     raise TimeoutError('Distribution network is unavailable')
 
 
-def resolve_distribution(raw, stopped):
+def distribution_connection(raw):
     config = distribution_settings(raw)
     dns = config['dns_name']
     public_key = read_credential(DISTRIBUTION_FILES[1])
     ca = read_file(CREDENTIALS, DISTRIBUTION_FILES[2], private=True, optional=True)
     context = (ssl.create_default_context() if ca is None
                else ssl.create_default_context(cadata=ca.decode('ascii')))
-    base = urlsplit(config['distribution_base_url'])
+    return dns, public_key, context, urlsplit(config['distribution_base_url'])
+
+
+def save_distribution(documents):
+    encoded = json.dumps(documents).encode()
+    if len(encoded) > LIMIT:
+        raise ValueError('Distribution documents exceed cache limit')
+    replace_runtime_file(DISTRIBUTION_CACHE / 'documents.json', encoded)
+
+
+def replace_runtime_file(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def check_distribution_generation(new, new_hash, old, old_hash):
+    if new['generation'] < old['generation'] or (
+            new['generation'] == old['generation'] and new_hash != old_hash):
+        raise GatewayFailure('Distribution generation rejected')
+
+
+def resolve_distribution(raw, stopped):
+    dns, public_key, context, base = distribution_connection(raw)
     names = ('pair-gateway.json', 'token.json')
     kinds = ('pair-gateway-settings', 'pair-gateway-tokens')
     DISTRIBUTION_CACHE.mkdir(mode=0o700, exist_ok=True)
@@ -624,7 +728,7 @@ def resolve_distribution(raw, stopped):
         config_item, token_item = (entry[0] for entry in verified)
         expires = min(config_item['expires_at'], token_item['expires_at'])
         if expires <= time.time():
-            raise ValueError('Distribution data expired')
+            raise GatewayFailure('Distribution data expired')
         cfg = settings(json.dumps(config_item['data']))
         if cfg['dns_name'] != dns or cfg['generation'] != config_item['generation']:
             raise ValueError('Signed settings do not match distribution metadata')
@@ -635,35 +739,67 @@ def resolve_distribution(raw, stopped):
 
     cache = read_file(DISTRIBUTION_CACHE, 'documents.json', private=True, optional=True)
     previous = inspect(parse(cache)) if cache is not None else None
+    phase = 'route'
     try:
         wait_for_distribution_route(base.hostname, stopped)
+        phase = 'download'
         documents = {name: base64.b64encode(download_distribution(base, dns, name, context)).decode('ascii')
                      for name in names}
+        phase = 'verify'
         current = inspect(documents)
         if previous is not None:
             for (new, new_hash), (old, old_hash) in zip(current, previous):
-                if (new['generation'] < old['generation']
-                        or (new['generation'] == old['generation'] and new_hash != old_hash)):
-                    raise ValueError('Distribution generation went backwards or was reused')
+                check_distribution_generation(new, new_hash, old, old_hash)
         result = usable(current)
-        encoded = json.dumps(documents).encode()
-        if len(encoded) > LIMIT:
-            raise ValueError('Distribution documents exceed cache limit')
-    except (OSError, ValueError, TypeError, KeyError, HTTPException, subprocess.SubprocessError):
+        save_distribution(documents)
+    except (OSError, ValueError, TypeError, KeyError, HTTPException, subprocess.SubprocessError,
+            GatewayFailure) as error:
         if previous is None:
-            raise RuntimeError('No verified gateway distribution available') from None
+            raise distribution_failure(error, phase) from None
         result = usable(previous)
         print('PAIR Gateway using cached distribution files', file=sys.stderr)
         return result
-    with tempfile.NamedTemporaryFile(dir=DISTRIBUTION_CACHE, delete=False) as stream:
-        pending = Path(stream.name)
-        try:
-            stream.write(encoded)
-            stream.close()
-            pending.replace(DISTRIBUTION_CACHE / 'documents.json')
-        finally:
-            pending.unlink(missing_ok=True)
     return result
+
+
+def refresh_distribution_tokens(raw):
+    """Refresh the token document while retaining the settings used for this VIP."""
+    phase = 'verify'
+    try:
+        dns, public_key, context, base = distribution_connection(raw)
+        documents = parse(read_file(DISTRIBUTION_CACHE, 'documents.json', private=True))
+        config, _ = verify_distribution(base64.b64decode(documents['pair-gateway.json'], validate=True),
+                                        dns, 'pair-gateway-settings', public_key)
+        old, old_hash = verify_distribution(base64.b64decode(documents['token.json'], validate=True),
+                                            dns, 'pair-gateway-tokens', public_key)
+        phase = 'download'
+        raw_tokens = download_distribution(base, dns, 'token.json', context)
+        phase = 'verify'
+        new, new_hash = verify_distribution(raw_tokens, dns, 'pair-gateway-tokens', public_key)
+        check_distribution_generation(new, new_hash, old, old_hash)
+        expires = min(config['expires_at'], new['expires_at'])
+        if expires <= time.time():
+            raise GatewayFailure('Distribution data expired')
+        metadata = credential_metadata(json.dumps(new['data']), allow_inactive=True)
+        documents['token.json'] = base64.b64encode(raw_tokens).decode('ascii')
+        save_distribution(documents)
+    except (OSError, ValueError, TypeError, KeyError, HTTPException, subprocess.SubprocessError,
+            GatewayFailure) as error:
+        print(f'PAIR Gateway token refresh failed: {distribution_failure(error, phase)}', file=sys.stderr)
+        return None
+    print('PAIR Gateway token list verified on VIP acquisition', file=sys.stderr)
+    return metadata, expires
+
+
+def master_notification():
+    try:
+        with (RUN / 'vrrp-state').open() as stream:
+            if stream.read() == 'master':
+                info = os.fstat(stream.fileno())
+                return info.st_ino, info.st_mtime_ns
+    except FileNotFoundError:
+        pass
+    return None
 
 
 def registered_storage():
@@ -718,11 +854,13 @@ def serve():
         return
     os.chown(RUN, 0, GATEWAY_GID)
     metadata = setup_credentials(cfg['dns_name'], token_data=tokens)
-    write_file('health.json', json.dumps({
+    token_expiry = max(entry['expires_at'] for entry in metadata)
+    health = {
         'dns_name': cfg['dns_name'],
-        'expires_at': max(entry['expires_at'] for entry in metadata),
+        'expires_at': token_expiry if expires is None else min(token_expiry, expires),
         'readiness_model_ids': cfg['readiness_model_ids'],
-    }))
+    }
+    write_file('health.json', json.dumps(health))
     write_file('console-endpoint.json', json.dumps({'vip': cfg['virtual_ipv4'], 'interface': interface}))
     write_file('Caddyfile', caddy_config(cfg['dns_name']), group=True)
     write_file('keepalived.conf', keepalived_config(cfg, interface))
@@ -749,7 +887,7 @@ def serve():
     write_file('nft-installed', b'')
     with ExitStack() as stack:
         auth = stack.enter_context(AuthServer(str(RUN / 'auth.sock'), AuthHandler))
-        auth.metadata = metadata
+        auth.token_state = metadata, expires
         thread = threading.Thread(target=auth.serve_forever, daemon=True)
         thread.start()
         stack.callback(auth.shutdown)
@@ -761,11 +899,30 @@ def serve():
         # init_fail holds the VRRP instance in FAULT until the HTTPS probe succeeds twice.
         vrrp = subprocess.Popen(keepalived)
         stack.callback(terminate, vrrp)
+        last_ready = next_check = time.monotonic()
+        refreshed_master = None
         while not stopped.wait(0.5):
             if expires is not None and time.time() >= expires:
-                raise RuntimeError('Gateway distribution expired')
+                raise GatewayFailure('Distribution data expired')
             if proxy.poll() is not None or vrrp.poll() is not None or not thread.is_alive():
-                raise RuntimeError('Gateway component exited')
+                raise GatewayFailure('Gateway component exited')
+            now = time.monotonic()
+            if now >= next_check:
+                last_ready = check_vrrp_readiness(interface, cfg['virtual_ipv4'], last_ready, now)
+                next_check = now + 5
+            if distribution is not None:
+                master = master_notification()
+                if master is not None and master != refreshed_master and owns_vip(interface, cfg['virtual_ipv4']):
+                    refreshed_master = master
+                    refreshed = refresh_distribution_tokens(distribution)
+                    if refreshed is not None and not stopped.is_set():
+                        metadata, expires = refreshed
+                        auth.token_state = refreshed
+                        latest_token = max((entry['expires_at'] for entry in metadata), default=0)
+                        if latest_token <= time.time():
+                            return
+                        health['expires_at'] = min(latest_token, expires)
+                        replace_runtime_file(RUN / 'health.json', json.dumps(health).encode())
 
 
 def main():
@@ -779,9 +936,28 @@ def main():
             return 0
         if action == 'check':
             return 0 if healthy() else 1
-        if action == 'cleanup':
-            cleanup()
+        if action == 'retry-delay':
+            delay = retry_delay(retry_failures())
+            if delay:
+                deadline = RUN / 'retry-deadline'
+                deadline.write_text(str(int(time.monotonic()) + delay))
+                print(f'Gateway retry in {delay} seconds', file=sys.stderr)
+                try:
+                    time.sleep(delay)
+                finally:
+                    deadline.unlink(missing_ok=True)
+        elif action == 'cleanup':
+            try:
+                cleanup()
+            finally:
+                result = os.environ.get('SERVICE_RESULT')
+                if result == 'success':
+                    (BOOT / 'gateway-retry-count').unlink(missing_ok=True)
+                    (BOOT / 'gateway-failure').unlink(missing_ok=True)
+                elif result is not None:
+                    (BOOT / 'gateway-retry-count').write_text(str(min(5, retry_failures() + 1)))
         elif action == 'serve':
+            (BOOT / 'gateway-failure').unlink(missing_ok=True)
             serve()
         elif action == 'credential-preflight':
             if os.geteuid() != 0:
@@ -804,9 +980,15 @@ def main():
         if action == 'console-status':
             print('GATEWAY: STATUS UNAVAILABLE')
             return 0
+        if action == 'serve':
+            try:
+                reason = str(error) if isinstance(error, GatewayFailure) else 'check gateway log'
+                (BOOT / 'gateway-failure').write_text(reason, encoding='ascii')
+            except OSError:
+                pass
         if action != 'check':
             # Configuration, command stderr and request data can contain private values.
-            detail = str(error) if type(error) is RuntimeError else type(error).__name__
+            detail = str(error) if type(error) in (RuntimeError, GatewayFailure) else type(error).__name__
             print(f'PAIR student gateway {action} failed ({detail})', file=sys.stderr)
         return 1
     return 0

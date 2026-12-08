@@ -99,7 +99,7 @@ class GatewayTests(unittest.TestCase):
         stopped.wait.assert_called_once_with(1)
 
         with patch.dict(wait.__globals__, {'command': Mock(return_value=b'[]')}):
-            with self.assertRaisesRegex(RuntimeError, 'after waiting for network'):
+            with self.assertRaisesRegex(RuntimeError, 'No eligible wired IPv4 interface'):
                 wait(vip, None, stopped, timeout=0)
         links = json.dumps([ready, link('enp2s0', '192.0.2.3')]).encode()
         with patch.dict(wait.__globals__, {'is_wired': lambda _: True,
@@ -138,7 +138,7 @@ class GatewayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)
             command = Mock(return_value=b'active\n')
-            with patch.dict(status.__globals__, {'RUN': run, 'command': command}):
+            with patch.dict(status.__globals__, {'RUN': run, 'BOOT': run, 'command': command}):
                 self.assertIn('STARTING', status())
                 (run / 'console-endpoint.json').write_text(
                     json.dumps({'vip': CONFIG['virtual_ipv4'], 'interface': 'enp1s0'}))
@@ -155,6 +155,40 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(status(), f'ACTIVE - VIP {vip}')
                 self.assertTrue(status().startswith('FAILED'))
                 self.assertEqual(status(), 'STOPPED / NOT CONFIGURED')
+                (run / 'gateway-failure').write_text('Distribution server unreachable')
+                command.side_effect = [b'inactive']
+                self.assertEqual(status(), 'FAILED - Distribution server unreachable')
+                (run / 'gateway-retry-count').write_text('2')
+                (run / 'retry-deadline').write_text('110')
+                command.side_effect = [b'activating']
+                with patch('time.monotonic', return_value=100):
+                    self.assertEqual(status(), 'RETRY in 10s - Distribution server unreachable')
+
+    def test_restart_delay_grows_with_jitter_and_caps_at_two_minutes(self):
+        self.assertEqual(API['retry_delay'](0), 0)
+        for failures, limits in enumerate(((5, 10), (10, 20), (20, 40), (40, 80), (60, 120)), 1):
+            with patch('random.randint', side_effect=lambda lower, upper: upper) as draw:
+                self.assertEqual(API['retry_delay'](failures) + 1, limits[1])
+                draw.assert_called_once_with(*limits)
+
+    def test_waiting_for_vip_is_healthy_but_missing_vip_as_master_times_out(self):
+        check = API['check_vrrp_readiness']
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            count = state / 'gateway-retry-count'
+            count.write_text('3')
+            role = state / 'vrrp-state'
+            with patch.dict(check.__globals__, RUN=state, BOOT=state, owns_vip=Mock(return_value=False)):
+                role.write_text('backup')
+                self.assertEqual(check('eth0', CONFIG['virtual_ipv4'], 0, 200), 200)
+                self.assertFalse(count.exists())
+                role.write_text('master')
+                self.assertEqual(check('eth0', CONFIG['virtual_ipv4'], 200, 220), 200)
+                with self.assertRaisesRegex(RuntimeError, 'Could not acquire VIP'):
+                    check('eth0', CONFIG['virtual_ipv4'], 200, 300)
+                role.write_text('fault')
+                with self.assertRaisesRegex(RuntimeError, 'Gateway health checks failed'):
+                    check('eth0', CONFIG['virtual_ipv4'], 200, 300)
 
     def test_generated_configs_limit_routes_and_network_scope(self):
         caddy = API['caddy_config'](CONFIG['dns_name'])

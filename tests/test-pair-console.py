@@ -8,6 +8,7 @@ import runpy
 import tempfile
 import termios
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 console = runpy.run_path(str(ROOT / 'runtime/pair-console.py'))
@@ -65,6 +66,16 @@ class PairConsoleTests(unittest.TestCase):
         console['menu']('notice', io.StringIO('1\n2\n'), output, missing, missing, missing)
         self.assertIn('PAIR could not start', output.getvalue())
         self.assertIn('Power request failed', output.getvalue())
+
+    def test_status_border_shows_version_and_aligns_the_separator(self):
+        border = console['usb_status_line']
+        with patch('runpy.run_path', return_value={'image_version': lambda: '1.2.2'}):
+            for width in (80, 121):
+                line = border(width, -1)
+                self.assertIn('PAIR Boot USB 1.2.2', line)
+                self.assertEqual(len(line), width)
+                self.assertEqual(line[(width + 1) // 2], '┬')
+            self.assertEqual(border(1, -1), '─')
 
     def test_usb_status_lines_fill_only_the_left_half(self):
         status_line = console['usb_status_line']

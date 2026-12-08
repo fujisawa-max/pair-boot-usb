@@ -18,17 +18,27 @@ GLYPHS = {
 }
 
 
-def render(image_path=Path('/usr/lib/gpu-root/image.json'),
-           state_path=Path('/run/gpu-root/state.json'), color=False, columns=100):
-    version, mode = 'unknown', 'unknown'
-    info = {}
+def image_info(image_path):
     try:
         info = json.loads(image_path.read_text())
-        value = info.get('version')
-        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9._-]{1,64}', value):
-            version = value
-    except (OSError, ValueError, AttributeError):
+        if isinstance(info, dict):
+            return info
+    except (OSError, ValueError):
         pass
+    return {}
+
+
+def image_version(image_path=Path('/usr/lib/gpu-root/image.json')):
+    info = image_info(image_path)
+    value = info.get('project_version', info.get('version'))
+    if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9._-]{1,64}', value):
+        return value
+    return 'unknown'
+
+
+def render(image_path=Path('/usr/lib/gpu-root/image.json'),
+           state_path=Path('/run/gpu-root/state.json'), color=False, columns=100):
+    info, mode = image_info(image_path), 'unknown'
     try:
         value = json.loads(state_path.read_text()).get('mode')
         if value in ('Normal', 'Unlock', 'TEST'):

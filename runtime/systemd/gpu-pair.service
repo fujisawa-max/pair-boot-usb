@@ -1,8 +1,9 @@
 [Unit]
 Description=PAIR startup and power menu on the local console
 Requires=gpu-root-storage-guard.service gpu-root-identity.service
-After=gpu-root-storage-guard.service gpu-root-identity.service gpu-root-usb-ready.service systemd-user-sessions.service network.target
+After=gpu-root-storage-guard.service gpu-root-identity.service gpu-root-usb-ready.service systemd-user-sessions.service network.target gpu-unlock-display.service
 Conflicts=getty@tty3.service
+Wants=gpu-unlock-display.service
 ConditionPathExists=/run/gpu-root/state.json
 StartLimitIntervalSec=60
 StartLimitBurst=3

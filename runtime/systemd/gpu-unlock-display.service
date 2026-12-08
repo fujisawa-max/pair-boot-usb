@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore local console display after GPU Unlock
+ConditionKernelCommandLine=gpu_root.uki_unlock=1
+After=gpu-root-storage-guard.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe nvidia_drm modeset=1 fbdev=1
+TimeoutStartSec=30
+RemainAfterExit=yes

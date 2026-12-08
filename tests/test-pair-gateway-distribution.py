@@ -3,6 +3,7 @@ import base64
 import json
 from pathlib import Path
 import runpy
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -114,15 +115,33 @@ class DistributionTests(unittest.TestCase):
                 stopped = threading.Event()
                 raw = json.dumps(ENROLLMENT)
                 self.assertTrue(resolve(raw, stopped)[3])
+                refresh = API['refresh_distribution_tokens']
+                initial_cache = (cache / 'documents.json').read_bytes()
+                with patch.dict(resolve.__globals__, download_distribution=Mock(
+                        side_effect=ConnectionRefusedError('private address'))) as dependencies:
+                    self.assertIsNone(refresh(raw))
+                    self.assertEqual(dependencies['download_distribution'].call_args.args[2], 'token.json')
+                self.assertEqual((cache / 'documents.json').read_bytes(), initial_cache)
                 documents['token.json'] = revoked
+                self.assertEqual(refresh(raw), ([], expiry))
+                refreshed_cache = (cache / 'documents.json').read_bytes()
+                self.assertEqual(json.loads(refreshed_cache)['pair-gateway.json'],
+                                 json.loads(initial_cache)['pair-gateway.json'])
                 self.assertFalse(resolve(raw, stopped)[3])
                 documents['token.json'] = token_document
+                self.assertIsNone(refresh(raw))
                 self.assertFalse(resolve(raw, stopped)[3])
                 documents.clear()
                 self.assertFalse(resolve(raw, stopped)[3])
                 with patch.dict(resolve.__globals__, DISTRIBUTION_CACHE=root / 'new-boot'):
-                    with self.assertRaises(RuntimeError):
-                        resolve(raw, stopped)
+                    for error, reason in (
+                        (ConnectionRefusedError('private address'), 'Distribution server unreachable'),
+                        (ssl.SSLCertVerificationError('private certificate'), 'Server TLS certificate rejected'),
+                        (API['GatewayFailure']('Distribution server HTTP 404'), 'Distribution server HTTP 404'),
+                    ):
+                        with patch.dict(resolve.__globals__, download_distribution=Mock(side_effect=error)):
+                            with self.assertRaisesRegex(RuntimeError, f'^{reason}$'):
+                                resolve(raw, stopped)
 
 
 if __name__ == '__main__':

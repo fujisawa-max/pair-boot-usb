@@ -69,7 +69,10 @@ def usb_status_line(width, row):
     left_width = (width + 1) // 2
     if row == -1:
         right_width = width - left_width
-        return '─' * left_width + ('┬' + '─' * (right_width - 1) if right_width else '')
+        version = runpy.run_path(str(Path(__file__).with_name('boot-banner.py')))['image_version']()
+        label = f' PAIR Boot USB {version} '
+        left = '──' + label if len(label) + 2 <= left_width else ''
+        return left.ljust(left_width, '─') + ('┬' + '─' * (right_width - 1) if right_width else '')
     lines = (
         usb_status() if row == 0 else '',
         'Reinsert the boot USB before rebooting.',
