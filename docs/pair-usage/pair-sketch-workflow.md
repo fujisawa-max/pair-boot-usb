@@ -8,7 +8,7 @@
 
 開発対象のプロジェクトで `design/` を作り、自分のポンチ絵を `design/sketch.png` として保存します。画像モデルを使うため、この例ではPNGを使います。親への画像添付だけに頼らず、子からも読めるファイルを用意してください。
 
-単独のPAIR Visionセッションで画像を添付し、文字や配置を読めることを先に確認します。次にエディター別手順で必要な定義をコピーします。UI Coordinatorなら親子4つ、Developerなら専門の子も含む8つを用意します。選んだ親へ、例えば次を依頼します。
+単独のPAIR Visionセッションで画像を添付し、文字や配置を読めることを先に確認します。次にエディター別手順で必要な定義をコピーします。UI Coordinatorなら親子4つ、Developerなら専門の子も含む9つを用意します。選んだ親へ、例えば次を依頼します。
 
 ```text
 design/sketch.pngをもとに画面を実装してください。
@@ -84,7 +84,7 @@ git add .github/agents/pair-image.agent.md .github/agents/pair-ui-layout.agent.m
 UI Coordinatorを使う場合は `git add .github/agents/pair-ui-coordinator.agent.md`、Developerを使う場合は次の5つも追加します。
 
 ```sh
-git add .github/agents/pair-developer.agent.md .github/agents/pair-map.agent.md .github/agents/pair-review.agent.md .github/agents/pair-implementer.agent.md .github/agents/pair-tester.agent.md
+git add .github/agents/pair-developer.agent.md .github/agents/pair-map.agent.md .github/agents/pair-review.agent.md .github/agents/pair-implementer-fast.agent.md .github/agents/pair-implementer-deep.agent.md .github/agents/pair-tester.agent.md
 ```
 
 OpenCodeの場合はこちらを追加します。モデルの接続設定は各作業環境で用意し、実キーをコミットしません。
@@ -96,7 +96,7 @@ git add .opencode/agents/pair-image.md .opencode/agents/pair-ui-layout.md .openc
 UI Coordinatorを使う場合は `git add .opencode/agents/pair-ui-coordinator.md`、Developerを使う場合は次の5つも追加します。
 
 ```sh
-git add .opencode/agents/pair-developer.md .opencode/agents/pair-map.md .opencode/agents/pair-review.md .opencode/agents/pair-implementer.md .opencode/agents/pair-tester.md
+git add .opencode/agents/pair-developer.md .opencode/agents/pair-map.md .opencode/agents/pair-review.md .opencode/agents/pair-implementer-fast.md .opencode/agents/pair-implementer-deep.md .opencode/agents/pair-tester.md
 ```
 
 利用する方の定義を追加したら、次を実行します。

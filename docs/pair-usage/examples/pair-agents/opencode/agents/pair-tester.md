@@ -1,7 +1,7 @@
 ---
 description: 指定された作業フォルダでビルド・テストを実行し結果を報告する
 mode: subagent
-model: pair/code
+model: pair/fast
 permissions:
   - action: "*"
     resource: "*"

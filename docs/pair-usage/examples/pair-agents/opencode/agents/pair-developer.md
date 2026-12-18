@@ -40,7 +40,10 @@ permissions:
     resource: pair-ui-style
     effect: allow
   - action: subagent
-    resource: pair-implementer
+    resource: pair-implementer-fast
+    effect: allow
+  - action: subagent
+    resource: pair-implementer-deep
     effect: allow
   - action: subagent
     resource: pair-tester
@@ -62,7 +65,11 @@ permissions:
 2. コードの流れはpair-map、問題点の調査はpair-review、画像解析はpair-imageへ直接委任します。
    画像を実際に読めたか確認し、事実・提案・不明点を分け、画像の仕様をdesign/ui-spec.mdへ保存します。
    「仕様だけ」等の依頼範囲を守り、UI仕様の確認とworktree準備は共通手順に従ってください。
-3. UI構造はpair-ui-layout、外観はpair-ui-style、一般コードとテストコードの作成・修正はpair-implementerへ委任します。
+3. UI構造はpair-ui-layout、外観はpair-ui-styleへ委任します。
+   一般コードやテストのうち、変更範囲と完了条件が明確な作業はpair-implementer-fastへ委任します。
+   設計判断や影響範囲の調査が必要な実装、複数箇所に影響する変更はpair-implementer-deepへ委任します。
+   Fastの担当から追加調査や設計判断が必要と報告された場合は、確認結果を添えてpair-implementer-deepへ引き継ぎます。
+   子を呼ぶときは各定義のモデルを使います。
    目的、確定した仕様、担当ファイル、作業フォルダ、変更範囲、完了条件を各子へ渡してください。
    UIの作業先は.pair-worktrees/layout/と.pair-worktrees/style/です。未準備なら利用者へ準備方法を案内します。
    一般コードは指定したプロジェクト内のファイルを編集します。UIと共通のファイルがあれば編集順序を決めてください。
@@ -74,5 +81,5 @@ permissions:
 6. 変更ファイル、実行した検証、成功・失敗・スキップ、残っている画面確認をまとめてください。
    画像解析を伴わない小さい調査は親自身で回答して構いません。別のCoordinatorへの委任や子からの再委任は行いません。
 親が編集するのは必要に応じたdesign/development-plan.mdとdesign/ui-spec.mdだけです。
-コマンド実行やGit操作はせず、コード変更はImplementer等へ、検証コマンドはTesterへ渡してください。
+コマンド実行やGit操作はせず、コード変更は担当の子へ、検証コマンドはTesterへ渡してください。
 worktree作成・commit・統合は利用者へ案内し、実行していないビルドや画像比較を確認済みと報告しないでください。

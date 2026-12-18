@@ -12,7 +12,7 @@ VS Code標準チャットの **Local harnessとCustom Endpoint** を使います
 
 追加操作の後、VS Codeが `chatLanguageModels.json` を開きます。下のJSONは、上の手順で作られた `PAIR` グループにモデル情報を加えたあとの完成例です。ファイル内で作成済みのグループを見つけ、その中の `models` を編集します。グループ全体を貼り付けると同じグループが重複します。
 
-2つの `id` を `/v1/models` の実際の値に置き換え、接続先URLとトークン数を環境に合わせて保存します。設定済みの認証情報や他のグループはそのままにします。[コンテキスト長の決め方](pair-client-setup.md#コンテキスト長の決め方)・[公式のモデル設定](https://code.visualstudio.com/docs/agent-customization/language-models#custom-endpoint-configuration-reference)
+各 `id` を `/v1/models` の実際の値に置き換え、接続先URLとトークン数を環境に合わせて保存します。設定済みの認証情報や他のグループはそのままにします。[コンテキスト長の決め方](pair-client-setup.md#コンテキスト長の決め方)・[公式のモデル設定](https://code.visualstudio.com/docs/agent-customization/language-models#custom-endpoint-configuration-reference)
 
 ```json
 [
@@ -32,6 +32,15 @@ VS Code標準チャットの **Local harnessとCustom Endpoint** を使います
         "maxOutputTokens": 2048
       },
       {
+        "id": "PAIR-Fast",
+        "name": "PAIR Fast",
+        "url": "http://127.0.0.1:8080/v1/chat/completions",
+        "toolCalling": true,
+        "vision": false,
+        "maxInputTokens": 14336,
+        "maxOutputTokens": 2048
+      },
+      {
         "id": "YOUR_VISION_MODEL_ID",
         "name": "PAIR Vision",
         "url": "http://127.0.0.1:8080/v1/chat/completions",
@@ -45,7 +54,7 @@ VS Code標準チャットの **Local harnessとCustom Endpoint** を使います
 ]
 ```
 
-画像を使わない場合はVisionの項目を削除できます。新しいLocalセッションでPAIR Codeを選び、短い質問への応答を確認します。モデルが表示されなければVS Codeを再起動します。
+Fastの値は、実効コンテキスト16,384トークンの例です。Fastを提供していなければ、この項目は省略できます。Developerを使う場合は、Implementer FastとTesterの `model:` を登録済みのCodeへ合わせます。画像を使わない場合はVisionの項目を削除できます。新しいLocalセッションでPAIR Codeを選び、短い質問への応答を確認します。モデルが表示されなければVS Codeを再起動します。
 
 ### エディターから実際にファイルを読ませる
 
@@ -306,7 +315,7 @@ design/sketch.pngをもとに、Python 3／PySide6でWindows向けの画面を�
 | PAIR Coordinator | コードを変更せず、処理の流れや問題点を調べる |
 | PAIR UI Coordinator | ポンチ絵からの画面仕様・UI実装だけに絞る |
 
-[Developer用サンプル](examples/pair-agents/vscode/agents/pair-developer.agent.md)と、Map・Review・Image・UI Layout・UI Style・[Implementer](examples/pair-agents/vscode/agents/pair-implementer.agent.md)・[Tester](examples/pair-agents/vscode/agents/pair-tester.agent.md)を `.github/agents/` へコピーします。モデルは登録済みの識別子に合わせ、新しいLocalセッションでPAIR Developerを選んでください。
+[Developer用サンプル](examples/pair-agents/vscode/agents/pair-developer.agent.md)と、Map・Review・Image・UI Layout・UI Style・[Implementer Fast](examples/pair-agents/vscode/agents/pair-implementer-fast.agent.md)・[Implementer Deep](examples/pair-agents/vscode/agents/pair-implementer-deep.agent.md)・[Tester](examples/pair-agents/vscode/agents/pair-tester.agent.md)を `.github/agents/` へコピーします。モデルは登録済みの識別子に合わせ、新しいLocalセッションでPAIR Developerを選んでください。短い修正や試作では、PAIR-Fastを登録し、[PAIR Quick Developer](examples/pair-agents/vscode/agents/pair-quick-developer.agent.md)を使えます。[必要な子と使い方](pair-development-workflow.md#短い修正や試作をquick-developerへ頼む)
 
 ```text
 設定ファイルが空の場合にアプリが落ちる原因を調べ、修正してテストしてください。

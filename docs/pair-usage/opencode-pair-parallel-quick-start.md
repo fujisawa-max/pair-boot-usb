@@ -8,7 +8,7 @@
 
 開発対象プロジェクトの `opencode.jsonc` に次を統合します。ユーザー全体で使う場合は、OpenCodeのユーザー設定 `~/.config/opencode/opencode.json(c)` を使えます。同じ目的のjsonとjsoncを重複して作らず、既存設定を残して統合してください。
 
-2つの `modelID` を `/v1/models` の実際の値へ置き換えます。下の `limit` は、コード用モデルに65,536、画像用モデルに131,072トークンの実効コンテキストがある場合の例です。[コンテキスト長の決め方](pair-client-setup.md#コンテキスト長の決め方)・[モデルIDとOpenAI互換サーバ](https://opencode.ai/docs/models/#compatible)
+各 `modelID` を `/v1/models` の実際の値へ置き換えます。下の `limit` は、コード用モデルに65,536、画像用モデルに131,072トークンの実効コンテキストがある場合の例です。[コンテキスト長の決め方](pair-client-setup.md#コンテキスト長の決め方)・[モデルIDとOpenAI互換サーバ](https://opencode.ai/docs/models/#compatible)
 
 ```json
 {
@@ -30,6 +30,16 @@
           },
           "limit": { "context": 65536, "output": 2048 }
         },
+        "fast": {
+          "name": "PAIR Fast",
+          "modelID": "PAIR-Fast",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": { "context": 16384, "output": 2048 }
+        },
         "vision": {
           "name": "PAIR Vision",
           "modelID": "YOUR_VISION_MODEL_ID",
@@ -48,7 +58,7 @@
 
 この例は認証なしのローカル接続です。認証が必要な場合は管理者指定の環境変数などでキーを渡します。`pair/code` はOpenCode内の選択名、`modelID` はAPIへ送る正確なIDです。[接続先と認証の設定](https://opencode.ai/docs/providers/#custom)
 
-画像を使わなければvisionを省略できます。必要ならOpenCodeを再起動し、新しいセッションの `/models` でPAIR Codeを選び、短い質問への応答を確認します。
+Fastの値は、実効コンテキスト16,384トークンの例です。Fastを提供していなければこの項目は省略でき、Developerを使う場合はpair-implementer-fastとpair-testerの `model:` を登録済みのCodeへ合わせます。画像を使わなければvisionを省略できます。必要ならOpenCodeを再起動し、新しいセッションの `/models` でPAIR Codeを選び、短い質問への応答を確認します。
 
 ### エディターから実際にファイルを読ませる
 
@@ -397,7 +407,7 @@ design/sketch.pngをもとに、Python 3／PySide6でWindows向けの画面を�
 | pair-coordinator | コードを変更せず、処理の流れや問題点を調べる |
 | pair-ui-coordinator | ポンチ絵からの画面仕様・UI実装だけに絞る |
 
-[Developer用サンプル](examples/pair-agents/opencode/agents/pair-developer.md)と、pair-map・pair-review・pair-image・pair-ui-layout・pair-ui-style・[pair-implementer](examples/pair-agents/opencode/agents/pair-implementer.md)・[pair-tester](examples/pair-agents/opencode/agents/pair-tester.md)を `.opencode/agents/` へコピーします。新しいセッションでpair-developerを選び、`/models` で親のモデルもPAIR Codeにしてください。
+[Developer用サンプル](examples/pair-agents/opencode/agents/pair-developer.md)と、pair-map・pair-review・pair-image・pair-ui-layout・pair-ui-style・[pair-implementer-fast](examples/pair-agents/opencode/agents/pair-implementer-fast.md)・[pair-implementer-deep](examples/pair-agents/opencode/agents/pair-implementer-deep.md)・[pair-tester](examples/pair-agents/opencode/agents/pair-tester.md)を `.opencode/agents/` へコピーします。新しいセッションでpair-developerを選び、`/models` で親のモデルもPAIR Codeにしてください。短い修正や試作では、PAIR-Fastを登録し、[pair-quick-developer](examples/pair-agents/opencode/agents/pair-quick-developer.md)を選んで親のモデルをPAIR Fastにします。[必要な子と使い方](pair-development-workflow.md#短い修正や試作をquick-developerへ頼む)
 
 ```text
 設定ファイルが空の場合にアプリが落ちる原因を調べ、修正してテストしてください。
