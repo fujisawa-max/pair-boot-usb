@@ -25,7 +25,7 @@ spec.loader.exec_module(core)
 RUN_ROOT = Path('/run/gpu-linux-gui')
 OPERATIONS = {'environment', 'config-open', 'config-close', 'status', 'collect', 'merge', 'deploy',
               'registry-read', 'candidate-name', 'convert', 'name', 'registration-preview', 'register', 'mok-check', 'mok-import', 'mok-delete',
-              'mok-revoke-import', 'mok-revoke-delete', 'gateway-encrypt'}
+              'mok-revoke-import', 'mok-revoke-delete', 'gateway-encrypt', 'remove-preview', 'remove'}
 
 
 def run(args, secret_input=None, allowed=(0,)):
@@ -279,7 +279,7 @@ def dispatch(request, password=None):
             raise ValueError('設定USBを書込み可能にする確認が必要です。')
         mount = configuration(request.get('mode', 'ro'))
         return {'mount': str(mount), 'mode': request.get('mode', 'ro')}
-    writes = {'register', 'collect', 'merge', 'deploy', 'convert', 'name'}
+    writes = {'register', 'collect', 'merge', 'deploy', 'convert', 'name', 'remove'}
     if operation in writes and request.get('confirm') != operation.upper():
         raise ValueError('書込み操作の確認が必要です。')
     mount = configuration('rw' if operation in writes else 'ro')
@@ -287,6 +287,12 @@ def dispatch(request, password=None):
         return mok_action(operation, request, mount, password)
     if operation == 'registry-read':
         return core.fleet.load(bounded_input(request.get('registry'), mount))
+    if operation == 'remove-preview':
+        registry, digest = core.fleet.removal_preview(mount)
+        return {'registry': registry, 'review_digest': digest}
+    if operation == 'remove':
+        generation = core.fleet.remove_pcs(mount, request.get('host_uuids'), request.get('review_digest'))
+        return {'removed': len(request['host_uuids']), 'generation': generation}
     if operation == 'candidate-name':
         value = core.read_input(bounded_input(request.get('inventory'), mount))
         if core.fleet.hardware_uuid(value.get('hardware_uuid')) != core.fleet.hardware_uuid(request.get('host_uuid')):

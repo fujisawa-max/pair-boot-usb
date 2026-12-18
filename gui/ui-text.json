@@ -434,6 +434,38 @@
     "ja": "形式1を形式2へ変換し、新しい世代として別ファイルへ保存します。形式2には対応する新しい起動USBが必要です。",
     "en": "Convert schema 1 to schema 2 and save a new generation to a new file. Schema 2 requires updated boot USB files."
   },
+  "registry_remove": {
+    "ja": "台帳からPCを除去",
+    "en": "Remove PCs from registry"
+  },
+  "registry_remove_description": {
+    "ja": "選択したPCの登録をこのUSBの台帳から除去します。PC上のイメージやモデルは保持されます。",
+    "en": "Remove the selected PC registrations from this USB registry. PC images and models are kept."
+  },
+  "registry_remove_select": {
+    "ja": "台帳から除去するPCにチェックを入れてください。",
+    "en": "Check the PCs you want to remove from the registry."
+  },
+  "registry_remove_check": {
+    "ja": "除去",
+    "en": "Remove"
+  },
+  "registry_remove_cancel": {
+    "ja": "キャンセル",
+    "en": "Cancel"
+  },
+  "registry_remove_confirm": {
+    "ja": "このUSBの台帳から選択した{0}台を除去しますか？",
+    "en": "Remove the selected {0} PC(s) from this USB registry?"
+  },
+  "registry_remove_empty": {
+    "ja": "このUSBの台帳に登録されているPCはありません。",
+    "en": "This USB registry has no registered PCs."
+  },
+  "registry_remove_result": {
+    "ja": "{0}台を台帳から除去しました。新しい台帳の世代は{1}です。",
+    "en": "Removed {0} PC(s) from the registry. The new registry generation is {1}."
+  },
   "windows.Name": {
     "ja": "PC名を追加・更新",
     "en": "Add or update a PC name"

@@ -100,6 +100,39 @@ class FleetTests(unittest.TestCase):
         kernels = [line for line in text.splitlines() if line.strip().startswith('linux ')]
         self.assertEqual(kernels[1], kernels[0] + ' gpu_unlock.targets=$gpu_targets')
 
+    def test_batch_removal_checks_review_and_only_removes_selected_registrations(self):
+        hosts = [host(), {**host(), 'hardware_uuid': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
+                 {**host(), 'hardware_uuid': '11111111-2222-3333-4444-555555555555'}]
+        selected = [item['hardware_uuid'] for item in hosts[:2]]
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            (target / 'usb-config.json').write_text(json.dumps({
+                'schema': 1, 'kind': 'gpu-linux-config', 'registry_schema': 2, 'root_version': 'fixture'}))
+            original = fleet.merge(hosts, 3, 'fixture')
+            fleet.deploy(original, target)
+            registry = target / 'gpu-config/registry.json'
+            before = registry.read_bytes()
+            env = registry.parent / 'hosts'
+            paths = [env / (host['hardware_uuid'] + '.env') for host in hosts]
+            retained = paths[-1].read_bytes()
+            _, digest = fleet.removal_preview(target)
+            for uuids, review in ((selected, 'stale'), (selected[:1] * 2, digest), ([], digest)):
+                with self.assertRaises(ValueError):
+                    fleet.remove_pcs(target, uuids, review)
+                self.assertEqual(registry.read_bytes(), before)
+                self.assertTrue(all(path.is_file() for path in paths))
+            with self.assertRaisesRegex(ValueError, 'remove/change'):
+                fleet.deploy(fleet.merge(hosts[2:], 4, 'fixture'), target)
+            self.assertEqual(fleet.remove_pcs(target, selected, digest), 4)
+            self.assertEqual(fleet.load(registry), fleet.merge(hosts[2:], 4, 'fixture'))
+            self.assertTrue(all(not path.exists() for path in paths[:2]))
+            self.assertEqual(paths[-1].read_bytes(), retained)
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                fleet.remove_pcs(target, selected, digest)
+            _, digest = fleet.removal_preview(target)
+            self.assertEqual(fleet.remove_pcs(target, [hosts[2]['hardware_uuid']], digest), 5)
+            self.assertEqual(fleet.load(registry)['records'], [])
+
     def test_configuration_partition_must_be_on_same_usb_parent(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:

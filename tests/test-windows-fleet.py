@@ -283,6 +283,33 @@ if ($controls -lt 10) {throw 'GUI initialization was not inspected'}
             with self.subTest(mbr=mbr):
                 self.exercise_roundtrip(mbr)
 
+    def test_remove_review_cannot_remove_unselected_hosts(self):
+        a, b, c = host(), host(), host()
+        a['hardware_uuid'] = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        b['hardware_uuid'] = '11111111-2222-3333-4444-555555555555'
+        selected = [a['hardware_uuid'], b['hardware_uuid']]
+        usb = self.usb()
+        source = self.write('source.json', [a, b, c], generation=4)
+        self.call('Deploy', Inputs=[str(source)], UsbRoot=str(usb))
+        current = usb / 'gpu-config/registry.json'
+        original = current.read_bytes()
+        hosts = current.parent / 'hosts'
+        retained = hosts / (c['hardware_uuid'] + '.env')
+        retained_bytes = retained.read_bytes()
+        digest = json.loads(self.call('RemovePreview', UsbRoot=str(usb)).stdout)['review_digest']
+        for uuids, review in ((selected, 'stale'), (selected[:1] * 2, digest), ([], digest)):
+            self.call('Remove', expected=False, UsbRoot=str(usb), RemoveUuids=uuids, ReviewDigest=review)
+            self.assertEqual(current.read_bytes(), original)
+            self.assertEqual(len(list(hosts.glob('*.env'))), 3)
+        self.call('Remove', UsbRoot=str(usb), RemoveUuids=selected, ReviewDigest=digest)
+        self.assertEqual(fleet.load(current), fleet.merge([c], 5, '0.9.1-shared'))
+        self.assertEqual(retained.read_bytes(), retained_bytes)
+        self.assertEqual(list(hosts.glob('*.env')), [retained])
+        self.call('Remove', expected=False, UsbRoot=str(usb), RemoveUuids=[c['hardware_uuid']], ReviewDigest=digest)
+        digest = json.loads(self.call('RemovePreview', UsbRoot=str(usb)).stdout)['review_digest']
+        self.call('Remove', UsbRoot=str(usb), RemoveUuids=[c['hardware_uuid']], ReviewDigest=digest)
+        self.assertEqual(fleet.load(current)['records'], [])
+
     def exercise_roundtrip(self, mbr):
         suffix = 'mbr' if mbr else 'gpt'
         value = host(test=True, mbr=mbr)

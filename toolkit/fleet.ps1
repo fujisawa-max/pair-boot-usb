@@ -1,6 +1,6 @@
 # File-only fleet administration. No formatting, Windows storage writes, or MOK operations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Status','Collect','Merge','Deploy','Convert','Name')][string]$Action,
+    [Parameter(Mandatory=$true)][ValidateSet('Status','Collect','Merge','Deploy','Convert','Name','RemovePreview','Remove')][string]$Action,
     [string[]]$Inputs,
     [string]$OutputFile,
     [string]$UsbRoot,
@@ -9,6 +9,8 @@ param(
     [string]$HostUuid,
     [string]$ComputerName,
     [object[]]$NameUpdates = @(),
+    [string[]]$RemoveUuids = @(),
+    [string]$ReviewDigest,
     [switch]$AsJson,
     [switch]$OfflineFixture
 )
@@ -259,6 +261,43 @@ if ($Action -in @('Merge','Convert','Name')) {
         Write-Output "$path : schema=$($registry.schema) generation=$($registry.generation) hosts=$(@($registry.records).Count)"
         $registry.records | Select-Object @{Name='PC';Expression={if ($_.PSObject.Properties['windows_computer_name'] -and $_.windows_computer_name) {$_.windows_computer_name} else {'(unnamed)'}}},hardware_uuid,storage_directory,gpu_bdf | Format-Table -AutoSize | Out-String | Write-Output
     }
+} elseif ($Action -in @('RemovePreview','Remove')) {
+    $target = Check-Usb $UsbRoot
+    $directory = Join-Path $target 'gpu-config'
+    Assert-OrdinaryDirectory $directory
+    $current = Join-Path $directory 'registry.json'
+    $registry = Read-Input $current
+    if ($null -eq $registry.PSObject.Properties['records']) { throw 'Expected a USB registry.' }
+    $digest = Hash-Bytes (Encode-Registry $registry)
+    if ($Action -eq 'RemovePreview') {
+        @{registry=$registry; review_digest=$digest} | ConvertTo-Json -Depth 14
+        return
+    }
+    if ($ReviewDigest -cne $digest) { throw 'USB registry changed. Reopen the PC list to review it again.' }
+    if ($RemoveUuids.Count -lt 1 -or $RemoveUuids.Count -gt $registry.records.Count) { throw 'Select one or more registered PCs.' }
+    $registered = @($registry.records | ForEach-Object { $_.hardware_uuid })
+    $selected = @{}
+    foreach ($uuid in $RemoveUuids) {
+        if ($uuid -notin $registered -or $selected.ContainsKey($uuid)) { throw 'Expected distinct registered PC UUIDs.' }
+        $selected[$uuid] = $true
+    }
+    if ($registry.generation -ge [long]::MaxValue) { throw 'Registry generation limit reached.' }
+    $hostsDirectory = Join-Path $directory 'hosts'
+    try { Assert-OrdinaryDirectory $hostsDirectory }
+    catch [System.Management.Automation.ItemNotFoundException] {}
+    $obsolete = foreach ($uuid in $selected.Keys) {
+        $path = Join-Path $hostsDirectory ($uuid.ToLowerInvariant() + '.env')
+        try { $item = Get-Item -LiteralPath $path -Force }
+        catch [System.Management.Automation.ItemNotFoundException] { continue }
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe host environment file.' }
+        $item.FullName
+    }
+    $registry.generation = [long]$registry.generation + 1
+    $registry.records = @($registry.records | Where-Object { -not $selected.ContainsKey($_.hardware_uuid) })
+    # Remove boot hints before committing the registry. Missing hints can be retried.
+    foreach ($path in $obsolete) { [IO.File]::Delete($path) }
+    Atomic-Write $current (Encode-Registry $registry)
+    @{removed=$selected.Count; generation=$registry.generation} | ConvertTo-Json -Compress
 } elseif ($Action -eq 'Collect') {
     $target = Check-Usb $UsbRoot
     if (-not $OutputFile -or (Test-Path -LiteralPath $OutputFile)) { throw 'Fresh output filename required.' }

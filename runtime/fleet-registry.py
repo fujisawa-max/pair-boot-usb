@@ -330,3 +330,39 @@ def deploy(registry, mount, now=None):
         atomic_write(hosts / (item['hardware_uuid'] + '.env'), data)
     # Commit registry last. Partial environment updates cannot bypass runtime matching.
     atomic_write(current, encode(value))
+
+
+def removal_preview(mount):
+    config = Path(mount) / 'gpu-config'
+    if config.is_symlink() or not config.is_dir():
+        raise ValueError('Unsafe config directory')
+    value = load(config / 'registry.json')
+    return value, hashlib.sha256(encode(value)).hexdigest()
+
+
+def remove_pcs(mount, selected, review_digest):
+    value, digest = removal_preview(mount)
+    if review_digest != digest:
+        raise ValueError('USB registry changed. Reopen the PC list to review it again.')
+    if not isinstance(selected, list) or not 1 <= len(selected) <= len(value['records']):
+        raise ValueError('Select one or more registered PCs.')
+    ids = {hardware_uuid(item) for item in selected}
+    registered = {item['hardware_uuid'] for item in value['records']}
+    if len(ids) != len(selected) or not ids <= registered:
+        raise ValueError('Expected distinct registered PC UUIDs.')
+
+    config = Path(mount) / 'gpu-config'
+    hosts = config / 'hosts'
+    if hosts.is_symlink() or (hosts.exists() and not hosts.is_dir()):
+        raise ValueError('Unsafe host environment directory')
+    obsolete = [hosts / (host + '.env') for host in sorted(ids)]
+    if any(path.is_symlink() or (path.exists() and not path.is_file()) for path in obsolete):
+        raise ValueError('Unsafe host environment file')
+
+    value['generation'] += 1
+    value['records'] = [item for item in value['records'] if item['hardware_uuid'] not in ids]
+    # Remove boot hints before committing the registry. Missing hints can be retried.
+    for path in obsolete:
+        path.unlink(missing_ok=True)
+    atomic_write(config / 'registry.json', encode(value))
+    return value['generation']

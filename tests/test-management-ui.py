@@ -54,9 +54,11 @@ class ManagementUiTests(unittest.TestCase):
         self.assertEqual(windows['Status']['fields'], ['files'])
         self.assertEqual(windows['Collect']['fields'], ['usb', 'output'])
         self.assertEqual(windows['Merge']['fields'], ['files', 'generation', 'output'])
+        self.assertEqual(windows['Remove']['fields'], ['usb'])
         self.assertEqual(windows['AdminBitLocker']['fields'], ['drive', 'output'])
         self.assertNotIn('gpu', fedora['register-test']['fields'])
         self.assertEqual(fedora['Status']['fields'], [])
+        self.assertEqual(fedora['Remove']['fields'], [])
         for platform in ('windows', 'fedora'):
             for operation in UI['operations'](platform):
                 for key in (operation['category'], operation['label'], operation['description'], *operation['fields']):
@@ -81,6 +83,39 @@ class ManagementUiTests(unittest.TestCase):
              patch('shutil.which', return_value='/fixture/zenity'), \
              patch.dict(main.__globals__, {'invoke': lambda *_: self.fail('Cancellation must not invoke a worker')}):
             main()
+
+    def test_fedora_removal_submits_one_batch_after_confirmation(self):
+        value = fleet.merge([fixture['host'](), {
+            **fixture['host'](), 'hardware_uuid': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}], 3, 'fixture')
+        selected = [record['hardware_uuid'] for record in value['records']]
+        remove = FEDORA['remove_pcs']
+        for accepted in (False, True):
+            with self.subTest(accepted=accepted):
+                calls = []
+
+                def invoke(request):
+                    calls.append(request)
+                    if request['operation'] == 'remove-preview':
+                        return {'registry': value, 'review_digest': 'a' * 64}
+                    return {'removed': len(selected), 'generation': 4}
+
+                def confirm(*_):
+                    if not accepted:
+                        raise FEDORA['Cancelled']()
+
+                with patch.dict(remove.__globals__, {'invoke': invoke, 'confirm': confirm, 'show': lambda *_: None,
+                                                     'dialog': lambda *_: '|'.join(selected)}):
+                    if accepted:
+                        remove()
+                    else:
+                        with self.assertRaises(FEDORA['Cancelled']):
+                            remove()
+                self.assertEqual(calls[0], {'operation': 'remove-preview'})
+                if accepted:
+                    self.assertEqual(calls[1:], [{'operation': 'remove', 'host_uuids': selected,
+                                                 'review_digest': 'a' * 64, 'confirm': 'REMOVE'}])
+                else:
+                    self.assertEqual(len(calls), 1)
 
     def test_fedora_test_registration_never_requests_gpu_selection(self):
         main = FEDORA['main']

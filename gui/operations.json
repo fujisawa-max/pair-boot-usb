@@ -94,6 +94,13 @@
       "multiple": false
     },
     {
+      "id": "Remove",
+      "category": "registry",
+      "label": "registry_remove",
+      "description": "registry_remove_description",
+      "fields": ["usb"]
+    },
+    {
       "id": "Environment",
       "category": "diagnostics",
       "label": "windows.Environment",
@@ -195,6 +202,13 @@
         "output"
       ],
       "multiple": false
+    },
+    {
+      "id": "Remove",
+      "category": "registry",
+      "label": "registry_remove",
+      "description": "registry_remove_description",
+      "fields": []
     },
     {
       "id": "register",

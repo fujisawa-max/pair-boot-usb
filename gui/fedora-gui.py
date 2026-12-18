@@ -256,6 +256,27 @@ def registry_table(value):
         show(T('details'), record)
 
 
+def remove_pcs():
+    review = invoke({'operation': 'remove-preview'})
+    rows = UI['pc_rows'](review['registry'])
+    if not rows:
+        show(T('registry_remove'), T('registry_remove_empty'))
+        return
+    selection = dialog('--list', '--checklist', '--title=' + T('registry_remove'),
+                       '--text=' + T('registry_remove_select'), '--width=1000', '--height=500',
+                       '--column=' + T('registry_remove_check'), '--column=' + T('name'), '--column=' + T('mode'),
+                       '--column=' + T('folder'), '--column=' + T('uuid'),
+                       '--print-column=5', '--separator=|', '--',
+                       *[cell for row in rows for cell in ('FALSE', *row)])
+    if not selection:
+        return
+    selected = selection.split('|')
+    confirm(T('confirm'), T('registry_remove_confirm').format(len(selected)))
+    result = invoke({'operation': 'remove', 'host_uuids': selected,
+                     'review_digest': review['review_digest'], 'confirm': 'REMOVE'})
+    show(T('result'), T('registry_remove_result').format(result['removed'], result['generation']))
+
+
 def name_update(mount, request):
     registry = invoke({'operation': 'registry-read', 'registry': request['inputs'][0]})
     drafts = {item['hardware_uuid']: item.get('windows_computer_name') or '' for item in registry['records']}
@@ -548,7 +569,7 @@ def main():
             except Cancelled:
                 continue
             operation = {'Status': 'status', 'Collect': 'collect', 'Merge': 'merge', 'Deploy': 'deploy',
-                         'Convert': 'convert', 'Name': 'name'}.get(selected, selected)
+                         'Convert': 'convert', 'Name': 'name', 'Remove': 'remove'}.get(selected, selected)
             if operation == 'environment':
                 show(T(definition['label']), invoke({'operation': operation}))
                 continue
@@ -594,6 +615,9 @@ def main():
                 continue
             if operation == 'status':
                 registry_table(invoke({'operation': 'status'}))
+                continue
+            if operation == 'remove':
+                remove_pcs()
                 continue
             request = {'operation': operation}
             suggested = 1

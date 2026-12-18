@@ -6,7 +6,7 @@ param(
     [switch]$UsbStorageTarget,
     [switch]$PersonalUseOsVolume,
     [string]$PersonalUseConfirmation,
-    [ValidateSet('Inventory','ShellObservation','Status','Collect','Merge','Deploy','Environment','ReviewedInventory','AdminBitLocker','Convert','Name')][string]$Operation = 'Inventory',
+    [ValidateSet('Inventory','ShellObservation','Status','Collect','Merge','Deploy','Environment','ReviewedInventory','AdminBitLocker','Convert','Name','Remove')][string]$Operation = 'Inventory',
     [string]$Volume = 'D:',
     [string]$StorageDirectory = 'GPU-Linux',
     [string]$UsbRoot = 'F:\',
@@ -71,6 +71,10 @@ function New-OperationPlan {
             if ($Files.Count -ne 1 -or -not $Usb) { throw '統合台帳と設定USBを選択してください。' }
             $command += @((Join-Path $base 'fleet.ps1'),'-Action','Deploy','-Inputs',$Files[0],'-UsbRoot',$Usb)
         }
+        'Remove' {
+            if (-not $Usb) { throw 'Select the configuration USB.' }
+            $command += @((Join-Path $base 'fleet.ps1'),'-Action','Remove','-UsbRoot',$Usb)
+        }
         default { throw 'Unknown operation.' }
     }
     if ($UsbStorage) {
@@ -91,7 +95,7 @@ function New-OperationPlan {
         }
         default {
             if ($Action -in @('Status','Merge','Deploy','Convert','Name')) { $request.inputs=@($Files) }
-            if ($Action -in @('Collect','Deploy') -or ($Action -eq 'Merge' -and $Usb)) { $request.usb_root=$Usb }
+            if ($Action -in @('Collect','Deploy','Remove') -or ($Action -eq 'Merge' -and $Usb)) { $request.usb_root=$Usb }
             if ($Action -in @('Collect','Merge','Convert','Name')) { $request.output_file=$Output }
             if ($Action -in @('Merge','Convert','Name')) { $request.generation=$NewGeneration }
             if ($Action -eq 'Name') {
@@ -478,6 +482,52 @@ function Update-UiLanguage {
     } finally {$script:ChangingLanguage=$false}
 }
 function Show-Message([string]$Text,[string]$Title) { [void][Windows.Forms.MessageBox]::Show($form,$Text,$Title,'OK','Information') }
+
+function Select-PcsToRemove($Records) {
+    $dialog = [Windows.Forms.Form]::new()
+    try {
+        $dialog.Text = T 'registry_remove'
+        $dialog.StartPosition = 'CenterParent'
+        $dialog.ClientSize = [Drawing.Size]::new(740,440)
+        $label = [Windows.Forms.Label]::new()
+        $label.Text = T 'registry_remove_select'
+        $label.Dock = 'Top'
+        $label.Height = 36
+        $list = [Windows.Forms.CheckedListBox]::new()
+        $list.Dock = 'Fill'
+        $list.CheckOnClick = $true
+        $list.HorizontalScrollbar = $true
+        $list.DisplayMember = 'Label'
+        foreach ($item in $Records) {
+            $name = if ($item.PSObject.Properties['windows_computer_name'] -and $item.windows_computer_name) {$item.windows_computer_name} else {T 'unnamed'}
+            $mode = if ($item.PSObject.Properties['boot_mode'] -and $item.boot_mode -eq 'no-gpu-test') {T 'test'} else {T 'normal'}
+            [void]$list.Items.Add([pscustomobject]@{
+                Label = "$name  |  $mode  |  $($item.storage_directory)  |  $($item.hardware_uuid)"
+                Uuid = $item.hardware_uuid
+            })
+        }
+        $buttons = [Windows.Forms.FlowLayoutPanel]::new()
+        $buttons.Dock = 'Bottom'
+        $buttons.Height = 42
+        $buttons.FlowDirection = 'RightToLeft'
+        $cancel = [Windows.Forms.Button]::new()
+        $cancel.AutoSize = $true
+        $cancel.Text = T 'registry_remove_cancel'
+        $cancel.DialogResult = 'Cancel'
+        $next = [Windows.Forms.Button]::new()
+        $next.AutoSize = $true
+        $next.Text = T 'confirm'
+        $next.DialogResult = 'OK'
+        $buttons.Controls.AddRange(@($cancel,$next))
+        $dialog.Controls.AddRange(@($list,$label,$buttons))
+        $dialog.CancelButton = $cancel
+        if ($dialog.ShowDialog($form) -eq 'OK') {
+            foreach ($item in $list.CheckedItems) { $item.Uuid }
+        }
+    } finally {
+        $dialog.Dispose()
+    }
+}
 function Update-Fields {
     if ($script:ChangingLanguage -or -not $actions.SelectedItem) {return}
     $script:Current=$actions.SelectedItem.Definition
@@ -739,6 +789,21 @@ $run.Add_Click({
         }
         $plan=New-OperationPlan $id $selectedDrive $targetFolder $selectedUsb $script:Inputs $targetOutput ([int]$generationControl.Value) $personal $confirmation ([bool]($needed -contains 'usb_storage' -and $usbStorage.Checked)) '' '' $updates
         $lines=@((T $script:Current.label),(T $script:Current.description))
+        if ($id -eq 'Remove') {
+            $reviewResult=Invoke-GuiOperation ([ordered]@{operation='RemovePreview';usb_root=$selectedUsb})
+            if ($reviewResult.exit_code -ne 0) {throw $reviewResult.text}
+            $review=$reviewResult.text|ConvertFrom-Json
+            if (-not @($review.registry.records).Count) {
+                Show-Message (T 'registry_remove_empty') (T 'registry_remove')
+                return
+            }
+            $selected=@(Select-PcsToRemove $review.registry.records)
+            if (-not $selected.Count) {return}
+            $lines += ((T 'registry_remove_confirm') -f $selected.Count)
+            $plan.request.host_uuids=$selected
+            $plan.request.review_digest=$review.review_digest
+            $plan.request.confirm='REMOVE'
+        }
         foreach ($key in $needed) {
             if ($id -eq 'Name' -and $key -in @('host','name')) {continue}
             $value=switch($key) {'drive' {$selectedDrive} 'folder' {$targetFolder} 'usb' {$selectedUsb} 'files' {$script:Inputs -join "`r`n"} 'output' {$targetOutput} 'generation' {$generationControl.Value} 'host' {$selectedHost} 'name' {$pcName} 'usb_storage' {$usbStorage.Checked}}
@@ -749,10 +814,17 @@ $run.Add_Click({
                 $lines += $update.hardware_uuid+': '+$update.windows_computer_name
             }
         }
-        if ($id -notin @('Status','Environment') -and [Windows.Forms.MessageBox]::Show($form,($lines -join "`r`n")+"`r`n`r`n"+(T 'confirm_question'),(T 'confirm'),'YesNo','Question','Button2') -ne 'Yes') {return}
+        if ($id -notin @('Status','Environment')) {
+            if ($id -ne 'Remove') {$lines += ''; $lines += (T 'confirm_question')}
+            if ([Windows.Forms.MessageBox]::Show($form,($lines -join "`r`n"),(T 'confirm'),'YesNo','Question','Button2') -ne 'Yes') {return}
+        }
         $languageSelector.Enabled=$false;$run.Enabled=$false;$fields.Enabled=$false;$tabs.Enabled=$false;$actions.Enabled=$false;$form.UseWaitCursor=$true
         $grid.Visible=$false;$preview.Visible=$true;$detail.Visible=$false;$preview.Text=T 'working'
         $answer=Invoke-GuiOperation $plan.request
+        if ($id -eq 'Remove' -and $answer.exit_code -eq 0) {
+            $removed=$answer.text|ConvertFrom-Json
+            $answer.text=(T 'registry_remove_result') -f $removed.removed,$removed.generation
+        }
         if ($id -eq 'Name' -and $answer.exit_code -eq 0) {
             $script:Inputs=@($targetOutput);$files.Text=$targetOutput;Fill-Hosts;$output.Text=''
         }

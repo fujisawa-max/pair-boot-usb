@@ -32,13 +32,19 @@ try {
             if ($request.usb_storage_target -isnot [bool]) { throw 'USB指定が不正です。' }
             if ($request.usb_storage_target) { $parameters.UsbStorageTarget = $true }
         }
-        { $_ -in @('Status','Collect','Merge','Deploy','Convert','Name') } {
+        { $_ -in @('Status','Collect','Merge','Deploy','Convert','Name','RemovePreview','Remove') } {
             $scriptName = 'fleet.ps1'
             $parameters = @{Action=[string]$request.operation}
             if ($request.operation -in @('Status','Merge','Deploy','Convert','Name')) { $parameters.Inputs = [string[]]@($request.inputs) }
-            if ($request.operation -in @('Collect','Deploy')) { $parameters.UsbRoot = [string]$request.usb_root }
+            if ($request.operation -in @('Collect','Deploy','RemovePreview','Remove')) { $parameters.UsbRoot = [string]$request.usb_root }
+            if ($request.operation -eq 'Remove') {
+                if ($request.confirm -cne 'REMOVE') { throw 'Registry removal confirmation required.' }
+                if ($request.host_uuids -isnot [array]) { throw 'Expected a list of registered PC UUIDs.' }
+                $parameters.RemoveUuids = [string[]]@($request.host_uuids)
+                $parameters.ReviewDigest = [string]$request.review_digest
+            }
             # Merge can run on local registry files without a target USB.
-            elseif ($request.operation -eq 'Merge' -and $null -ne $request.PSObject.Properties['usb_root'] -and $request.usb_root) { $parameters.UsbRoot = [string]$request.usb_root }
+            if ($request.operation -eq 'Merge' -and $null -ne $request.PSObject.Properties['usb_root'] -and $request.usb_root) { $parameters.UsbRoot = [string]$request.usb_root }
             if ($request.operation -in @('Collect','Merge','Convert','Name')) { $parameters.OutputFile = [string]$request.output_file }
             if ($request.operation -in @('Merge','Convert','Name')) { $parameters.Generation = [int]$request.generation }
             if ($request.operation -eq 'Name') {
@@ -51,9 +57,22 @@ try {
         }
         default { throw '対応していない操作です。' }
     }
-    $global:LASTEXITCODE = 0
-    & (Join-Path $base $scriptName) @parameters
-    if (-not $?) { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 1 }
+    $registryLock = $null
+    $locked = $false
+    try {
+        if ($env:OS -eq 'Windows_NT' -and $request.operation -in @('Deploy','Remove')) {
+            $registryLock = [Threading.Mutex]::new($false, 'Local\PAIRBootUsbRegistryWrite')
+            try { $locked = $registryLock.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] { $locked = $true }
+            if (-not $locked) { throw 'Another registry write is in progress.' }
+        }
+        $global:LASTEXITCODE = 0
+        & (Join-Path $base $scriptName) @parameters
+        if (-not $?) { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 1 }
+    } finally {
+        if ($locked) { $registryLock.ReleaseMutex() }
+        if ($registryLock) { $registryLock.Dispose() }
+    }
 } catch {
     [Console]::Error.WriteLine('操作を完了できませんでした: ' + $_.Exception.Message)
     exit 1
