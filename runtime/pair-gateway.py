@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 RUN = Path('/run/pair-gateway')
 CREDENTIALS = Path('/run/pair-gateway-credentials')
 BOOT = Path('/run/gpu-root')
+MODELS = Path('/models')
 DISTRIBUTION_CACHE = BOOT / 'gateway-distribution-cache'
 TLS_FILES = ('fullchain.pem', 'key.pem', 'ca.pem')
 DISTRIBUTION_FILES = ('gateway-distribution.json', 'distribution-signing-public.pem', 'distribution-ca.pem')
@@ -547,15 +548,44 @@ def console_status():
         if retry_failures():
             return 'RETRYING - starting gateway'
         return 'STARTING - waiting for prerequisites'
+    distribution_error = ((RUN / 'distribution-cache-in-use').exists()
+                          or (RUN / 'distribution-refresh-failed').exists())
     if state == 'backup':
+        if distribution_error:
+            return 'DEGRADED - waiting for VIP / distribution error'
         return 'READY - waiting for VIP'
     if state == 'master':
         if owns_vip(endpoint['interface'], endpoint['vip']):
+            if distribution_error:
+                return 'DEGRADED - VIP active / distribution error'
             return f"ACTIVE - VIP {ipaddress.IPv4Interface(endpoint['vip']).ip}"
         return 'STARTING - assigning VIP'
     if state == 'fault':
         return 'NOT READY - check network / HTTPS / models'
     return 'STATUS UNAVAILABLE'
+
+
+def console_status_line(status, *, tmux=False):
+    prefix = ''
+    if tmux:
+        color = 'brightwhite'
+        if status.startswith('ACTIVE - '):
+            color = 'brightgreen'
+        elif status.startswith(('FAILED - ', 'RETRY', 'NOT READY - ', 'DEGRADED - ', 'STATUS UNAVAILABLE')):
+            color = 'brightred'
+        prefix = f'#[fg={color}]'
+        status = status.replace('#', '##')
+    return f'{prefix}GATEWAY: {status}'
+
+
+def console_models_line():
+    try:
+        names = sorted(entry.name for entry in MODELS.iterdir() if entry.is_dir())
+    except OSError:
+        names = []
+    visible = [''.join(char if char.isprintable() else '?' for char in name).replace('#', '##')
+               for name in names]
+    return 'MODELS: ' + (', '.join(visible) if visible else '-')
 
 
 def cleanup():
@@ -757,8 +787,10 @@ def resolve_distribution(raw, stopped):
         if previous is None:
             raise distribution_failure(error, phase) from None
         result = usable(previous)
+        replace_runtime_file(RUN / 'distribution-cache-in-use', b'')
         print('PAIR Gateway using cached distribution files', file=sys.stderr)
         return result
+    (RUN / 'distribution-cache-in-use').unlink(missing_ok=True)
     return result
 
 
@@ -785,8 +817,10 @@ def refresh_distribution_tokens(raw):
         save_distribution(documents)
     except (OSError, ValueError, TypeError, KeyError, HTTPException, subprocess.SubprocessError,
             GatewayFailure) as error:
+        replace_runtime_file(RUN / 'distribution-refresh-failed', b'')
         print(f'PAIR Gateway token refresh failed: {distribution_failure(error, phase)}', file=sys.stderr)
         return None
+    (RUN / 'distribution-refresh-failed').unlink(missing_ok=True)
     print('PAIR Gateway token list verified on VIP acquisition', file=sys.stderr)
     return metadata, expires
 
@@ -928,8 +962,11 @@ def serve():
 def main():
     action = sys.argv[1]
     try:
-        if action == 'console-status':
-            print('GATEWAY: ' + console_status())
+        if action in ('console-status', 'console-status-tmux'):
+            print(console_status_line(console_status(), tmux=action == 'console-status-tmux'))
+            return 0
+        if action == 'console-models-tmux':
+            print(console_models_line())
             return 0
         if action == 'vrrp-status':
             write_vrrp_status(sys.argv[2])
@@ -977,8 +1014,8 @@ def main():
             raise ValueError('Unknown gateway action')
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, HTTPException,
             subprocess.SubprocessError) as error:
-        if action == 'console-status':
-            print('GATEWAY: STATUS UNAVAILABLE')
+        if action in ('console-status', 'console-status-tmux'):
+            print(console_status_line('STATUS UNAVAILABLE', tmux=action == 'console-status-tmux'))
             return 0
         if action == 'serve':
             try:

@@ -109,7 +109,7 @@ class DistributionTests(unittest.TestCase):
             API['validate_credential_files']({**files, 'token.json': b'{"tokens":[]}'}, DNS)
             with self.assertRaises(ValueError):
                 API['validate_credential_files'](files, 'other.example.org')
-            with patch.dict(resolve.__globals__, DISTRIBUTION_CACHE=cache, read_file=read_cache,
+            with patch.dict(resolve.__globals__, RUN=root, DISTRIBUTION_CACHE=cache, read_file=read_cache,
                             read_credential=lambda _: public, download_distribution=download,
                             wait_for_distribution_route=lambda *_: None):
                 stopped = threading.Event()
@@ -120,10 +120,12 @@ class DistributionTests(unittest.TestCase):
                 with patch.dict(resolve.__globals__, download_distribution=Mock(
                         side_effect=ConnectionRefusedError('private address'))) as dependencies:
                     self.assertIsNone(refresh(raw))
+                    self.assertTrue((root / 'distribution-refresh-failed').exists())
                     self.assertEqual(dependencies['download_distribution'].call_args.args[2], 'token.json')
                 self.assertEqual((cache / 'documents.json').read_bytes(), initial_cache)
                 documents['token.json'] = revoked
                 self.assertEqual(refresh(raw), ([], expiry))
+                self.assertFalse((root / 'distribution-refresh-failed').exists())
                 refreshed_cache = (cache / 'documents.json').read_bytes()
                 self.assertEqual(json.loads(refreshed_cache)['pair-gateway.json'],
                                  json.loads(initial_cache)['pair-gateway.json'])
@@ -133,6 +135,10 @@ class DistributionTests(unittest.TestCase):
                 self.assertFalse(resolve(raw, stopped)[3])
                 documents.clear()
                 self.assertFalse(resolve(raw, stopped)[3])
+                self.assertTrue((root / 'distribution-cache-in-use').exists())
+                documents.update({'pair-gateway.json': settings, 'token.json': revoked})
+                self.assertFalse(resolve(raw, stopped)[3])
+                self.assertFalse((root / 'distribution-cache-in-use').exists())
                 with patch.dict(resolve.__globals__, DISTRIBUTION_CACHE=root / 'new-boot'):
                     for error, reason in (
                         (ConnectionRefusedError('private address'), 'Distribution server unreachable'),

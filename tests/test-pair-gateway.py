@@ -151,8 +151,14 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(status(), 'STARTING - assigning VIP')
                 vip = str(ipaddress.IPv4Interface(CONFIG['virtual_ipv4']).ip)
                 addresses = json.dumps([{'addr_info': [{'local': vip}]}]).encode()
-                command.side_effect = [b'active', addresses, b'failed', b'inactive']
+                command.side_effect = [b'active', addresses, b'active', addresses, b'active', b'failed', b'inactive']
                 self.assertEqual(status(), f'ACTIVE - VIP {vip}')
+                (run / 'distribution-refresh-failed').touch()
+                self.assertEqual(status(), 'DEGRADED - VIP active / distribution error')
+                (run / 'distribution-refresh-failed').unlink()
+                (run / 'distribution-cache-in-use').touch()
+                (run / 'vrrp-state').write_text('backup')
+                self.assertEqual(status(), 'DEGRADED - waiting for VIP / distribution error')
                 self.assertTrue(status().startswith('FAILED'))
                 self.assertEqual(status(), 'STOPPED / NOT CONFIGURED')
                 (run / 'gateway-failure').write_text('Distribution server unreachable')
@@ -163,6 +169,41 @@ class GatewayTests(unittest.TestCase):
                 command.side_effect = [b'activating']
                 with patch('time.monotonic', return_value=100):
                     self.assertEqual(status(), 'RETRY in 10s - Distribution server unreachable')
+
+    def test_tmux_gateway_status_colors_keep_plain_status_available(self):
+        line = API['console_status_line']
+        for status, color in (
+            ('ACTIVE - VIP 192.0.2.240', 'brightgreen'),
+            ('READY - waiting for VIP', 'brightwhite'),
+            ('STARTING - assigning VIP', 'brightwhite'),
+            ('STOPPED / NOT CONFIGURED', 'brightwhite'),
+            ('STOPPED / NOT CONNECTED', 'brightwhite'),
+            ('FAILED - Distribution server unreachable', 'brightred'),
+            ('RETRY in 10s - Distribution server unreachable', 'brightred'),
+            ('RETRYING - starting gateway', 'brightred'),
+            ('NOT READY - check network / HTTPS / models', 'brightred'),
+            ('DEGRADED - VIP active / distribution error', 'brightred'),
+            ('STATUS UNAVAILABLE', 'brightred'),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(line(status), f'GATEWAY: {status}')
+                self.assertEqual(line(status, tmux=True), f'#[fg={color}]GATEWAY: {status}')
+        self.assertIn('##[fg=blue]', line('FAILED - #[fg=blue]', tmux=True))
+
+    def test_tmux_model_line_lists_folders_and_escapes_terminal_text(self):
+        line = API['console_models_line']
+        with tempfile.TemporaryDirectory() as directory:
+            models = Path(directory) / 'models'
+            with patch.dict(line.__globals__, MODELS=models):
+                self.assertEqual(line(), 'MODELS: -')
+                models.mkdir()
+                (models / 'llama-presets.ini').touch()
+                (models / 'loose-model.gguf').touch()
+                self.assertEqual(line(), 'MODELS: -')
+                for name in ('PAIR-Vision', 'PAIR-Fast', 'PAIR-Code', 'bad\n#[fg=red]'):
+                    (models / name).mkdir()
+                self.assertEqual(line(),
+                                 'MODELS: PAIR-Code, PAIR-Fast, PAIR-Vision, bad?##[fg=red]')
 
     def test_restart_delay_grows_with_jitter_and_caps_at_two_minutes(self):
         self.assertEqual(API['retry_delay'](0), 0)
